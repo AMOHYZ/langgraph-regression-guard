@@ -1933,7 +1933,7 @@ def _known_sequences(
             continue
         notes.append(
             f"⚠️ `{spec.name}`: {_quoted(list(unknown))} is in neither the base's runs nor this "
-            "PR's graph (a typo, or inside a subgraph, which lgcov doesn't record yet): "
+            "PR's graph (a typo, or a node that wasn't in the base runs): "
             "not checked."
         )
     return ([s for s, _ in kept], [j for _, j in kept]), notes

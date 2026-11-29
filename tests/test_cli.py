@@ -2187,7 +2187,7 @@ def test_cli_ci_a_sequence_naming_a_node_nobody_has_is_not_checked_and_never_fai
     assert (code, outputs["verdict"]) == (0, "pass")
     assert (
         "⚠️ `order_lookup_runs`: `lookup_ordr` is in neither the base's runs nor this PR's "
-        "graph (a typo, or inside a subgraph, which lgcov doesn't record yet): not checked."
+        "graph (a typo, or a node that wasn't in the base runs): not checked."
     ) in report
     assert "code check failed" not in report and "Harness error" not in report
 

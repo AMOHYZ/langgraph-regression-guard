@@ -1,5 +1,8 @@
 # The unit of attribution (design, T239)
 
+**Status (schema 2 units):** Implemented in 0.5.0 as schema 2 default; container still runs
+live. See [README](../../README.md#which-nodes-replay-re-runs).
+
 **Status: chat-model parts are recorded; serving and labels read them.** `lgcov record` writes a
 chat model's fields as `parts`. Replay serves a step only when those fingerprints still match.
 Labels treat a changed part as a fingerprint change and name the parts with the root. Nothing

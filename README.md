@@ -164,11 +164,13 @@ its recorded output without running it, when two things match the recording:
   doesn't see a node function that is also passed to `bind_tools`, where the docstring is the
   tool's description. After editing one, pass `--live`.
 
-Everything else runs live: changed nodes, nodes that are not plain functions
-(subgraphs, `ToolNode`) and every node of an older cassette with no recorded
-inputs. So does a node whose fingerprint takes in a value that differs from one
-lgcov run to the next, such as a timestamp or a random id, in a module-level name
-or in an object of your class. A counter a case increments doesn't count: each
+Everything else runs live: changed nodes, and every node of an older cassette with
+no recorded inputs. Schema 2 (the default) records a subgraph's inner nodes and
+each tool call as units and serves a match; the subgraph container and the
+tools-node container still run live. A schema-1 cassette has no units, so those
+innards run live. So does a node whose fingerprint takes in a value that differs
+from one lgcov run to the next, such as a timestamp or a random id, in a
+module-level name or in an object of your class. A counter a case increments doesn't count: each
 lgcov run takes a node's fingerprint once per run, before the first case. What a
 node reads at run time (files, environment variables, network) and dependency
 upgrades are not part of the fingerprint: pass `--live` to either command to
@@ -194,6 +196,9 @@ served, which rules out the first two.
   `InvalidUpdateError` returns `unsupported`** (`needs_human`, exit 0) with a reason — not a
   harness crash. Rows [4a, 6a and 6b](docs/validation/replay-audit.md#matrix) and
   [supported-pattern matrix](docs/validation/supported-pattern-matrix.md).
+- **A subgraph container and a tools-node container still run live.** Schema 2 serves
+  matching inner nodes and tool calls as units. A schema-1 cassette has no units, so those
+  innards run live on every PR.
 
 Served vs `--live` on the demo, measured: [docs/benchmark-speed.md](docs/benchmark-speed.md) (`make bench-speed`).
 
@@ -208,8 +213,10 @@ model node K more times on each side and names it root only above base's own spr
 it the node reads `no drift detected above noise (K=n)`, which doesn't clear it. For now its rows are
 three demo fixtures in `tests/fixtures/bench/`; a pilot on one real PR has its own section
 in [docs/benchmark.md](docs/benchmark.md#real-prs). A miss on a
-hard case (Send fan-out, subgraph, loop) is listed as a known gap, never hidden. The
-mutation operators for injecting known regressions into open_deep_research, each with the
+hard case (Send fan-out, loop) is listed as a known gap, never hidden. The demo
+bench's subgraph row can miss inner nodes because that harness records without units;
+`lgcov record` (schema 2 default) does not. The mutation operators for injecting
+known regressions into open_deep_research, each with the
 KPI that should catch it and its root and propagated labels, are in
 [docs/mutations.yaml](docs/mutations.yaml); nothing applies them yet.
 
@@ -542,8 +549,8 @@ lgcov judge --taxonomy examples/demo_agent/taxonomy.yaml --samples 3
   ```
 
   Both checks read the whole run today, whatever `node:` says. A name that neither the
-  base's recorded runs nor the PR's graph has (a typo, or a node inside a subgraph, which
-  isn't recorded yet) is reported as not checked and never fails a PR; a name the base had
+  base's recorded runs nor the PR's graph has (a typo, or a node that wasn't in the base
+  runs) is reported as not checked and never fails a PR; a name the base had
   and the PR removed fails the check.
 - pass@k: at least one of a case's k samples passes; pass^k: all of them do. A case is
   flaky when it's pass@k but not pass^k. Flakiness is shown as ⚠️ and never changes a
