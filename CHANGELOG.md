@@ -2,16 +2,6 @@
 
 ## Unreleased
 
-### Changed
-
-- **`report_claims_supported` tolerates minor gaps.** The PR #163 taxonomy's report check
-  (`docs/taxonomy.yaml`) still fails a report that contradicts its research notes or makes a
-  substantive claim (a fact, number, amount, deadline, obligation, name or conclusion) the notes
-  don't support. It no longer fails a report only for the number of an article, section or title,
-  a citation, an "as of" date, or a paraphrase that keeps what the notes say, how certain they are
-  and how far they apply. Labels and bands made under the old every-claim rubric don't carry over:
-  relabel before calibrating.
-
 ## 0.7.0 (2026-11-25)
 
 Everything since 0.6.0 that landed on `main` (and T234 on this release branch). Behaviour / exit-contract changes first.
@@ -47,6 +37,13 @@ Everything since 0.6.0 that landed on `main` (and T234 on this release branch). 
 - **Gate behaviour change.** A tool unit whose `status` is `timeout`, `rate_limited` or `server_error` is never compared, never served and never labelled (T248). That unit and the rest of its run are not checked, so the verdict is INCONCLUSIVE (needs_human), never a pass. `success` and `error` compare as before.
 - **Gate behaviour change.** `lgcov ci` reads base's graph node names from a schema-2 baseline when the recording isn't stale (T243). A node only the PR ran is root when base's graph doesn't have it, and propagated when it does (a route that newly reached it). A recording whose part `source` hashes no longer match the base checkout's files is a harness error that names `lgcov record`; a PR that only edits the cassette folder is exempt so a re-record can land. Chat-model parts now also store `file` and `source` (a hash of that file's syntax tree). A baseline with no `parts` still trusts `graph`.
 - **Gate behaviour change.** The deciding job reads base's recorded `samples` for the noise rule (T229): an unchanged node under its spread gets no label, and a changed node only above it is root (otherwise inconclusive with the noise verdict). `lgcov record --samples K` still stores the re-runs; 0, the default, stores none.
+- **`report_claims_supported` tolerates minor gaps.** The PR #163 taxonomy's report check
+  (`docs/taxonomy.yaml`) still fails a report that contradicts its research notes or makes a
+  substantive claim (a fact, number, amount, deadline, obligation, name or conclusion) the notes
+  don't support. It no longer fails a report only for the number of an article, section or title,
+  a citation, an "as of" date, or a paraphrase that keeps what the notes say, how certain they are
+  and how far they apply. Labels and bands made under the old every-claim rubric don't carry over:
+  relabel before calibrating.
 
 ### Added
 
