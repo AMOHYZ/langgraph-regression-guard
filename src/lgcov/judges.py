@@ -118,7 +118,22 @@ class FakeJudge:
             self._matching_calls += 1
             if self._matching_calls % self.fail_every == 0:
                 label = min(self.kpi.labels, key=self.kpi.score_map.__getitem__)
-        return Verdict(self.kpi, label, self.kpi.score_map[label], self.confidence, {})
+        raw: dict[str, Any] = {
+            "reason": {
+                "verdict": "fail",
+                "failing_claim": "synthetic claim is not supported by the notes",
+                "evidence_from_notes": "notes do not contain that synthetic claim",
+                "type": "unsupported",
+            }
+            if self.kpi.score_map[label] < 0.5
+            else {
+                "verdict": "pass",
+                "failing_claim": None,
+                "evidence_from_notes": None,
+                "type": None,
+            }
+        }
+        return Verdict(self.kpi, label, self.kpi.score_map[label], self.confidence, raw)
 
 
 def build_judges(kpis: Sequence[KPI], factory: Callable[[KPI], Judge]) -> list[Judge]:

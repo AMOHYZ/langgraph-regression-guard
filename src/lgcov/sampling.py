@@ -20,6 +20,12 @@ from statistics import fmean
 from lgcov.cassette import TRANSPORT_ERRORS
 from lgcov.drift_gate import Outcome
 from lgcov.judge_gate import GateOutcome, gate_outcome
+from lgcov.judge_reason import (
+    JudgeReason,
+    ReasonStepError,
+    fail_reason_comment_line,
+    reason_from_raw,
+)
 from lgcov.judges import KPI, Judge, JudgeInfraError, NodeState
 from lgcov.stats import (
     Decision,
@@ -48,6 +54,7 @@ class Sample:
     score: float | None = None  # T091: the judge's score, in [0, 1]; None on an infra error
     error: str = ""  # T195: why an infra sample didn't run; "" for a sample that did
     label: str = ""  # T186: the judge's label; "" on an infra error
+    reason: JudgeReason | None = None  # T195: structured fail reason; None on pass/infra/malformed
 
 
 def usage_tokens(raw: Mapping[str, object]) -> tuple[int, int] | None:
@@ -84,6 +91,26 @@ def judge_samples(
         try:
             packet = ensure_judge_packet(node_input, node_output)
             v = judge.judge(packet.node_input, packet.node_output)
+        except ReasonStepError as exc:
+            # Verdict already fail; reason-step infra must not invent a pass or drop the fail.
+            v = exc.verdict
+            ms = (clock() - start) * 1000
+            t_in, t_out = usage_tokens(v.raw) or (None, None)
+            why = " ".join(str(exc).split())[:200]
+            samples.append(
+                Sample(
+                    v.score >= 0.5,
+                    v.confidence,
+                    ms,
+                    t_in,
+                    t_out,
+                    v.score,
+                    error=why,
+                    label=v.label,
+                    reason=None,
+                )
+            )
+            continue
         except (JudgeInfraError, *TRANSPORT_ERRORS) as exc:  # T074: network trouble too
             # T195: a judge words its own errors without secrets; anything else's text could
             # carry a URL, so only its type is kept
@@ -94,7 +121,16 @@ def judge_samples(
         ms = (clock() - start) * 1000
         t_in, t_out = usage_tokens(v.raw) or (None, None)
         samples.append(
-            Sample(v.score >= 0.5, v.confidence, ms, t_in, t_out, v.score, label=v.label)
+            Sample(
+                v.score >= 0.5,
+                v.confidence,
+                ms,
+                t_in,
+                t_out,
+                v.score,
+                label=v.label,
+                reason=reason_from_raw(v.raw),
+            )
         )
     return tuple(samples)
 
@@ -165,6 +201,8 @@ class KpiStats:
     # (docs/design/gate-false-ship.md): the base scored them and the PR didn't, or the reverse
     lost_pr: int = 0
     lost_base: int = 0
+    # T195: PR-side failing cases and the structured reason from the first fail sample
+    fail_reasons: tuple[tuple[str, JudgeReason | None], ...] = ()
 
     @property
     def flakiness(self) -> float:
@@ -178,6 +216,17 @@ class KpiStats:
 
 def _labels(samples: Sequence[Sample]) -> tuple[str, ...]:
     return tuple(s.label for s in samples if s.passed is not None and s.label)
+
+
+def _fail_reasons(
+    cases: Mapping[str, Sequence[Sample]],
+) -> tuple[tuple[str, JudgeReason | None], ...]:
+    out: list[tuple[str, JudgeReason | None]] = []
+    for case_id in sorted(cases):
+        fails = [s for s in cases[case_id] if s.passed is False]
+        if fails:
+            out.append((case_id, fails[0].reason))
+    return tuple(out)
 
 
 def _scores(samples: Sequence[Sample]) -> list[float]:
@@ -254,12 +303,15 @@ def kpi_stats(
         new_failures=tuple(new_failures),
         worse=tuple(worse),
         score_range=max(kpi.score_map.values()) - min(kpi.score_map.values()),
-        infra_reasons=tuple(Counter(s.error for s in samples if s.error).most_common()),
+        infra_reasons=tuple(
+            Counter(s.error for s in samples if s.error and s.passed is None).most_common()
+        ),
         case_labels=()
         if code
         else tuple((c, _labels(base.get(c, ())), _labels(new[c])) for c in sorted(new)),
         lost_pr=sum(1 for c in ran if b_scores[c] and not n_scores[c]),
         lost_base=sum(1 for c in ran if n_scores[c] and not b_scores[c]),
+        fail_reasons=() if code else tuple(_fail_reasons(new)),
     )
     return gate_kpis([stats], alpha=alpha, min_confidence=min_confidence, power=power)[0]
 
@@ -430,6 +482,16 @@ def worse_case_lines(stats: Sequence[KpiStats], shown: int = WORSE_SHOWN) -> lis
         )
         more = f" +{len(worse) - shown} more" if len(worse) > shown else ""
         lines.append(f"Cases this PR scored lower than the base, `{s.kpi}`: {named}{more}.")
+    return lines
+
+
+def fail_reason_lines(stats: Sequence[KpiStats]) -> list[str]:
+    """T195: one ≤160-character line per failing PR-side case (counts/types + claim)."""
+    lines: list[str] = []
+    for s in stats:
+        lines.extend(
+            fail_reason_comment_line(case_id, reason) for case_id, reason in s.fail_reasons
+        )
     return lines
 
 
