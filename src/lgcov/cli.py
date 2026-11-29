@@ -246,6 +246,7 @@ from lgcov.review_commit import commit as review_commit
 from lgcov.review_fetch import fetch
 from lgcov.sampling import (
     KpiStats,
+    fail_reason_lines,
     gate_exit_code,
     gate_kpis,
     judge_samples,
@@ -1430,7 +1431,17 @@ def _gate_policy(args: argparse.Namespace) -> _GatePolicy | str:
         specs = every if runs_llm else [s for s in every if s.judge != "llm"]
         l2 = (
             specs,
-            [_l2_judge(spec, cfg.jev_model, cfg.jev_timeout_s, llm_factory) for spec in specs],
+            [
+                _l2_judge(
+                    spec,
+                    cfg.jev_model,
+                    cfg.jev_timeout_s,
+                    llm_factory,
+                    cfg.llm_model,
+                    cfg.llm_base_url,
+                )
+                for spec in specs
+            ],
         )
     except (OSError, ValueError) as exc:
         return f"invalid taxonomy: {exc}{from_base}"
@@ -1779,6 +1790,7 @@ def _evaluate(
             *([""] if policy.calibration and stats else []),
             *(_l2_tables(stats, groups, gate) if stats else ()),
             *(["", *lowered] if (lowered := worse_case_lines(stats)) else []),
+            *(["", *why] if (why := fail_reason_lines(stats)) else []),
         ),
         # T186: what each model judge said on the PR, for `/lgcov override` to read
         cases_copy=cases_copy(
@@ -2288,6 +2300,8 @@ def _l2_judge(
     jev_model: str | None = None,
     jev_timeout_s: float = 10.0,
     llm_factory: Callable[[KPI], Judge] | None = None,
+    reason_model: str | None = None,
+    reason_base_url: str | None = None,
 ) -> Judge:
     kpi = spec.to_kpi()
     if spec.judge == "code":
@@ -2311,7 +2325,13 @@ def _l2_judge(
         when_raw = check.get("when_input_contains", "")
         when = when_raw if isinstance(when_raw, str) else ""
         return FakeJudge(kpi, "pass", fail_every=int(every), when_input_contains=when)
-    return JevJudge(kpi, model=jev_model, timeout_s=jev_timeout_s)
+    return JevJudge(
+        kpi,
+        model=jev_model,
+        timeout_s=jev_timeout_s,
+        reason_model=reason_model,
+        reason_base_url=reason_base_url,
+    )
 
 
 _Cases = dict[str, tuple[NodeState, NodeState]]
@@ -2577,7 +2597,17 @@ def _judge_cmd(argv: list[str]) -> int:
         llm_factory = _llm_judge_factory(cfg)
         skipped = [s.name for s in every if s.judge == "llm" and llm_factory is None]
         specs = [s for s in every if s.name not in skipped]
-        judges = [_l2_judge(spec, cfg.jev_model, cfg.jev_timeout_s, llm_factory) for spec in specs]
+        judges = [
+            _l2_judge(
+                spec,
+                cfg.jev_model,
+                cfg.jev_timeout_s,
+                llm_factory,
+                cfg.llm_model,
+                cfg.llm_base_url,
+            )
+            for spec in specs
+        ]
     except (OSError, ValueError) as exc:
         print(f"lgcov judge: invalid taxonomy: {exc}", file=sys.stderr)
         return EXIT_ERROR

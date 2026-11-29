@@ -224,3 +224,6 @@ __marimo__/
 
 # T198: live LangSmith trace smoke output (never commit trace contents)
 .lgcov-langsmith-traces/
+
+# T195: private labelling / report copy (never commit notes, reports, or keys)
+/tolerant-pilot/

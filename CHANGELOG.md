@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Added
+
+- **Fail-reason step (T195).** The Jev verdict question is unchanged (same choice payload,
+  same pinned model). On **fail** only, a second LLM call records `{verdict, failing_claim,
+  evidence_from_notes, type}` plus `reason_source: llm` (Jev is choice-only). Pass keeps the
+  last three fields null and makes no reason call. A malformed reason is infra for that step
+  and never invents a pass or flips the verdict. Unknown choice labels are `JudgeInfraError`.
+  The PR comment adds one ≤160-character line per failing case.
+
 ### Changed
 
 - **`report_claims_supported` tolerates minor gaps.** The PR #163 taxonomy's report check

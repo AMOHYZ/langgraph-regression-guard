@@ -237,7 +237,7 @@ def test_jev_criteria_fall_back_to_bare_labels(monkeypatch: pytest.MonkeyPatch) 
 def test_jev_label_outside_kpi_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     _set_env(monkeypatch)
     client = _FakeClient([_ok(GOOD_BAD, "awful", 0.9)])
-    with pytest.raises(ValueError, match="answer_quality"):
+    with pytest.raises(JudgeInfraError, match="answer_quality"):
         JevJudge(GOOD_BAD, client=client).judge({}, {})
 
 
