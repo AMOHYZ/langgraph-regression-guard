@@ -1,0 +1,21 @@
+{
+  "model": "jev-2026-10",
+  "state": {
+    "input": {
+      "q": "x"
+    },
+    "output": {
+      "a": "y"
+    }
+  },
+  "questions": {
+    "grounded": {
+      "type": "choice",
+      "instructions": "pass = every claim is cited; fail = any uncited claim",
+      "criteria": {
+        "pass": "pass",
+        "fail": "fail"
+      }
+    }
+  }
+}
