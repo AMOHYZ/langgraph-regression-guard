@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Action pin.** Workflow examples use `@v0.7.0` (README one-job / nightly / two-job, `docs/verdict-actions.md`, `examples/demo_agent/.github/workflows/lgcov.yml`).
+
 ## 0.7.0 (2026-11-25)
 
 Everything since 0.6.0 that landed on `main` (and T234 on this release branch). Behaviour / exit-contract changes first.
