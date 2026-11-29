@@ -1,11 +1,14 @@
 """T116: the docs lint that pre-commit and CI run as `python -m lgcov.docs_lint`.
 
-Two checks over the repo's tracked files:
+Three checks over the repo's tracked files:
 
 - No phrase listed in docs/banned-phrases.txt appears in any of them, in any case, with or
   without its hyphen. The list itself is the one file exempt; binary files are skipped.
 - README.md's opening paragraph has docs/why-us.md's tagline, the first sentence of that
   file's opening paragraph, word for word (line breaks don't count).
+- A markdown file (not CHANGELOG.md, not under docs/design/) must not put ToolNode
+  within one line of "runs live" / "never served" / similar: schema 2 serves matching
+  tool calls as units.
 """
 
 from __future__ import annotations
@@ -22,6 +25,12 @@ README, WHY_US = "README.md", "docs/why-us.md"
 # Where a phrase has a hyphen or a space: a hyphen, a Unicode hyphen or dash (U+2010 to
 # U+2015), whitespace (a line break too), or nothing.
 _JOIN = r"[-‐-―\s]*"
+_TOOL_NODE = re.compile(r"\bToolNode\b")
+_NEAR_LIVE = re.compile(
+    r"always\s+live|(?:always\s+)?(?:runs?|running)\s+live|never\s+served",
+    re.IGNORECASE,
+)
+_DESIGN = "docs/design/"
 
 
 def phrase_pattern(phrase: str) -> re.Pattern[str]:
@@ -63,6 +72,21 @@ def tagline(markdown: str) -> str:
     return next(iter(_sentences(_opening(markdown))), "")
 
 
+def serve_claim_hits(text: str) -> list[tuple[int, str]]:
+    """Each (line, matched claim) where ToolNode sits within one line of a live /
+    never-served claim."""
+    lines = text.splitlines()
+    hits: list[tuple[int, str]] = []
+    for i, line in enumerate(lines):
+        if not _TOOL_NODE.search(line):
+            continue
+        window = "\n".join(lines[max(0, i - 1) : min(len(lines), i + 2)])
+        found = _NEAR_LIVE.search(window)
+        if found:
+            hits.append((i + 1, found.group()))
+    return hits
+
+
 def tagline_problem(readme: str, why_us: str) -> str:
     """'' when the README's opening paragraph has why-us.md's tagline, word for word; else
     both versions, the README's being its sentence closest to the tagline."""
@@ -95,8 +119,15 @@ def lint(root: Path, files: Sequence[str]) -> list[str]:
         data = file.read_bytes()
         if b"\0" in data:
             continue  # binary
-        for line, hit in find(data.decode("utf-8", errors="replace"), patterns):
+        text = data.decode("utf-8", errors="replace")
+        for line, hit in find(text, patterns):
             problems.append(f"{path}:{line}: banned phrase {hit!r} ({PHRASES})")
+        rel = path.replace("\\", "/")
+        if rel.endswith(".md") and rel != "CHANGELOG.md" and not rel.startswith(_DESIGN):
+            for line, claim in serve_claim_hits(text):
+                problems.append(
+                    f"{path}:{line}: ToolNode next to {claim!r} (schema 2 serves tool calls)"
+                )
     docs = {p: (root / p).read_text(encoding="utf-8") for p in (README, WHY_US)}
     mismatch = tagline_problem(docs[README], docs[WHY_US])
     return [*problems, *([mismatch] if mismatch else [])]

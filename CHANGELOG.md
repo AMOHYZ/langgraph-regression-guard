@@ -2,15 +2,6 @@
 
 ## Unreleased
 
-### Added
-
-- **Fail-reason step (T195).** The Jev verdict question is unchanged (same choice payload,
-  same pinned model). On **fail** only, a second LLM call records `{verdict, failing_claim,
-  evidence_from_notes, type}` plus `reason_source: llm` (Jev is choice-only). Pass keeps the
-  last three fields null and makes no reason call. A malformed reason is infra for that step
-  and never invents a pass or flips the verdict. Unknown choice labels are `JudgeInfraError`.
-  The PR comment adds one ≤160-character line per failing case.
-
 ### Changed
 
 - **`report_claims_supported` tolerates minor gaps.** The PR #163 taxonomy's report check
@@ -23,10 +14,14 @@
 
 ## 0.7.0 (2026-11-25)
 
-Everything since 0.6.0 that landed on `main` (and T234 on this release branch). Behaviour / exit-contract changes first. No tag and no publish in this PR.
+Everything since 0.6.0 that landed on `main` (and T234 on this release branch). Behaviour / exit-contract changes first.
 
 ### Changed
 
+- **Serving docs.** README.md:167-168 listed subgraphs and tool nodes among calls that always
+  re-run. Schema 2 (the default) serves inner subgraph nodes and matching tool calls as units;
+  the container still runs live. README.md:211 listed subgraph as a known bench gap; the demo
+  harness records without units, the product default does not.
 - **Node-scoped tool checks (T210).** `tool_called` / `tool_not_called` only look at the KPI's
   `node:` tool calls (via recorded AI messages / unit paths). A tool another node called no
   longer false-passes the check (e.g. supervisor `think_tool` does not satisfy
@@ -55,6 +50,13 @@ Everything since 0.6.0 that landed on `main` (and T234 on this release branch). 
 
 ### Added
 
+- **Fail-reason on judge fail.** The Jev verdict question is unchanged (same choice payload,
+  same pinned model). On **fail** only, a second LLM call records `{verdict, failing_claim,
+  evidence_from_notes, type}` plus `reason_source: llm` (Jev is choice-only). Pass keeps the
+  last three fields null and makes no reason call. A malformed reason is infra for that step
+  and never invents a pass or flips the verdict. Unknown choice labels are `JudgeInfraError`.
+  The PR comment adds one ≤160-character line per failing case. **Experimental:** fail reasons
+  are not yet checked against the notes; a grounding check is planned. (#271)
 - **Pitch (T249).** README / why-us tagline and PyPI description: a CI gate a pull request can't grade itself; Early *which change did it*; claims stay inside docs/benchmark.md.
 - **Blind labelling packs (T171).** Blank root/propagated/unaffected worksheets for gemini-fullstack #90/#35 and local-deep-researcher #81 under `docs/benchmark/label-packs/` (no lgcov labels).
 - **Criteria-drift loop (T196).** Spec one-pager: detect taxonomy/label criteria drift → recalibrate → band refresh → gate impact (`docs/criteria-drift.md`).

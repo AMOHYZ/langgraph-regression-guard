@@ -91,7 +91,7 @@ or slice group never goes further than its KPIs' own verdicts.
     no longer warns "whole-run" for these checks.
   - `tool_sequence` still reads the whole run; the comment says so. `node_sequence` and
     `tool_sequence`: a name that is in neither the base's recorded runs nor the PR's graph (a
-    typo, or a node inside a subgraph, which lgcov doesn't record yet) leaves the check not
+    typo, or a node that wasn't in the base runs) leaves the check not
     checked, with a ⚠️ line, and never fails the PR. A name the base's runs have and the PR
     dropped is judged, so it fails.
 - **The 2.5%** is at the default α = 0.05. With no discordant pair, SHIP reads the no-drop

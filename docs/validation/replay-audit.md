@@ -74,7 +74,9 @@ the node is connected to.
   a recording holds it.
 - Each recorded step is served once, and the first unused match wins. Visit number and position
   aren't in the key, and nor are `config`, `runtime` or `store`.
-- Subgraphs, `ToolNode` and nodes with no fingerprint are never served. Routers always run.
+- Nodes with no fingerprint are never served. Routers always run. Schema 2 serves a
+  subgraph's inner nodes and matching tool calls as units; the subgraph container and the
+  tools-node container still run live. Schema 1 has no units, so those innards run live.
 
 **To get the old matching back,** set `mask_volatile_in_key: true` in `lgcov.yaml`. The key then
 also hides `id` values, and UUIDs and date-times inside strings. Message fields still count. To
@@ -94,7 +96,8 @@ the root: `test_the_root_is_named_one_node_late_when_x_changes_only_in_an_id`.
 ### What seeing these values costs
 
 A node that runs live and writes a new id or time into plain state makes everything that reads it
-re-run. If it's a subgraph, that's on every PR, since a subgraph is never served. A provider that
+re-run. If it's a subgraph container (or a schema-1 subgraph with no units), that's on every
+PR. A provider that
 reports usage in `additional_kwargs` does the same whenever a model call above it re-runs.
 
 Steps served, offline, on `bec6052` and with this fix:

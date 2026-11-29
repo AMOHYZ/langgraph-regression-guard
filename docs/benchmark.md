@@ -33,9 +33,11 @@ Run 2026-11-11: does lgcov name the node a change broke (root) and the nodes tha
 | **micro** | 1.00 / 0.80 / 0.89 | 1.00 / 1.00 / 1.00 | | | | |
 | **macro** | 0.75 / 0.75 / 0.75 | 1.00 / 1.00 / 1.00 | | | | |
 
+The demo harness records without units, so this table can miss subgraphs; the product default (`lgcov record`, schema 2) does not.
+
 ### Known gaps
 
-- `subgraph` (subgraph): lgcov said root —, expected `sub.inner`. Inconclusive: `sub` (no fingerprint: a subgraph or the like (T193)). The PR edits inner, inside the subgraph node sub; after only drifts because of it.
+- `subgraph` (subgraph): lgcov said root —, expected `sub.inner`. Inconclusive: `sub` (no fingerprint: a subgraph or the like (T193)). The PR edits inner, inside the subgraph node sub; after only drifts because of it. The demo harness recorded this fixture without units.
 
 Reproduce:
 
@@ -383,7 +385,7 @@ Scored from the pilot's saved runs with `lgcov bench docs/benchmark --only open_
 | Propagated | `final_report_generation`, `research_supervisor` | none |
 | Inconclusive | | `write_research_brief`, `final_report_generation` (not probed), `research_supervisor` (no fingerprint) |
 
-- **Five of the six roots can't be reached by any rule yet.** They're inside the `research_supervisor` subgraph, whose inner nodes aren't recorded (T193).
+- **Five of the six roots can't be reached by any rule yet.** They're inside the `research_supervisor` subgraph. These saved runs have no units, so inner nodes aren't in the cassette; a schema-2 recording would hold them.
 - **`write_research_brief` is a model node.** After masking, it gets the same input on both sides and drifts, but that drift is one live sample. A probe would need a live call, so from saved runs it stays inconclusive; `--noise-repeats` hasn't been run on this agent.
 - **`final_report_generation` is now inconclusive, not propagated.** Its code changed and its input changed, and without a probe on base's input lgcov can't say which one made it drift.
 - **A node function's docstring, comments and formatting no longer count as a change (T212).** A docstring something could read still does: see [which nodes replay re-runs](../README.md#which-nodes-replay-re-runs) for the cases. Checked offline, imports only, on this PR and three labelled PRs that aren't rows here yet:
@@ -508,8 +510,8 @@ On single-node synthetic edits, edited node from the diff matches or beats lgcov
 
 Seen in a benchmark run:
 
-- **Roots it can't check (T162).** Since T162 every node whose own code changed and that drifts on base's recorded input is root, not just the first to drift: the `multi_root` demo fixture scores 2 of 2. On #163 it names none. Five of the six roots are inside a subgraph, which isn't recorded (T193), and checking `write_research_brief` would need a live model call, which one sample can't tell from noise (T211), so it's inconclusive.
-- **Nodes inside a subgraph.** A subgraph is scored as one node. On #163 that made `research_supervisor` a propagated false positive, and it holds most of the labelled roots. The [demo fixture](#known-gaps) misses `sub.inner` the same way.
+- **Roots it can't check (T162).** Since T162 every node whose own code changed and that drifts on base's recorded input is root, not just the first to drift: the `multi_root` demo fixture scores 2 of 2. On #163 it names none. Five of the six roots are inside a subgraph whose inner nodes aren't in this baseline (it has no units), and checking `write_research_brief` would need a live model call, which one sample can't tell from noise (T211), so it's inconclusive.
+- **Nodes inside a subgraph.** A subgraph container is scored as one node when the baseline has no units. On #163 that made `research_supervisor` a propagated false positive, and it holds most of the labelled roots. The [demo fixture](#known-gaps) misses `sub.inner` the same way (that harness records without units).
 
 Known from the [replay audit](validation/replay-audit.md#matrix), with no benchmark case yet:
 
