@@ -1,6 +1,7 @@
 # Blind pack: gemini-fullstack-langgraph-quickstart#90
 
 **Status:** `labels_pending_human_review`  
+**label_source**: `agent-panel-3`  
 **PR:** https://github.com/google-gemini/gemini-fullstack-langgraph-quickstart/pull/90  
 **Title:** Fix a typo in query_writer_instructions response format  
 **Base:** `cf240a2c8599eed5244d39c7343736885ddc727f`  
@@ -23,27 +24,44 @@ One file, one line in `backend/src/agent/prompts.py` (`query_writer_instructions
 | `query_writer_instructions` | Typo fix: "three" → "two" in the format sentence | `generate_query` (formats this prompt) |
 | Graph wiring / other prompts | none | — |
 
-## Labels (fill by hand — leave blank until then)
+## Labels (agent-panel-3 majority)
 
 Rule of thumb (same as other real rows): a node is **root** when, on the same input, the PR
 changes what *it* does (code, prompt it binds, tool, or config it reads). It is
 **propagated** when the PR doesn't change it and it drifts only because its input changed.
 **Unaffected** = no drift expected / not in the causal path.
 
-| Field | Nodes (blank for human) |
+| Field | Nodes |
 |---|---|
-| `root` | |
-| `propagated` | |
+| `root` | `generate_query` |
+| `propagated` | `web_research`, `reflection`, `finalize_answer` |
 | `unaffected` | |
 
-Per-node worksheet (add rows if needed):
+Per-node worksheet (helpers stay off this table):
 
-| node | label (root / propagated / unaffected) | why (one line) |
+| node | majority | why (one line) |
 |---|---|---|
-| `generate_query` | | |
-| `web_research` | | |
-| `reflection` | | |
-| `finalize_answer` | | |
+| `generate_query` | root | 3/3: formats `query_writer_instructions`; PR changes ALL three → ALL two so the bound LLM prompt differs on the same messages |
+| `web_research` | propagated | 3/3: own prompt/body unchanged; `search_query` arrives via `continue_to_web_research` Send from `generate_query.query_list` |
+| `reflection` | propagated | 3/3: own `reflection_instructions` unchanged; summaries=join(`web_research_result`) so upstream root can shift inputs |
+| `finalize_answer` | propagated | 3/3: own `answer_instructions` unchanged; summaries/sources follow the drifted research chain |
+
+Panel votes (three voters):
+
+| node | voter | label | reason |
+|---|---|---|---|
+| `generate_query` | A | root | formats query_writer_instructions; PR changes that prompt 'ALL three'→'ALL two' (prompts.py hunk) so the LLM prompt differs on the same messages |
+| `generate_query` | B | root | formats query_writer_instructions; prompts.py Format line ALL three → ALL two changes the bound LLM prompt on the same inputs |
+| `generate_query` | C | root | formats query_writer_instructions; PR hunk changes 'ALL three'→'ALL two' in that prompt body, so identical inputs yield a different LLM prompt |
+| `web_research` | A | propagated | own web_searcher_instructions/body unchanged; search_query comes from generate_query via continue_to_web_research Send(query_list) |
+| `web_research` | B | propagated | own web_searcher_instructions unchanged; search_query arrives via continue_to_web_research Send from generate_query.query_list |
+| `web_research` | C | propagated | own web_searcher_instructions/body unchanged; search_query arrives via continue_to_web_research Send from generate_query.query_list, which can shift |
+| `reflection` | A | propagated | own reflection_instructions unchanged; summaries=join(web_research_result) so drifted search results from upstream root change its prompt |
+| `reflection` | B | propagated | own reflection_instructions unchanged; summaries=join(web_research_result) so inputs follow generate_query→web_research |
+| `reflection` | C | propagated | own reflection_instructions/body unchanged; summaries=join(web_research_result) so a shifted query/search path changes its inputs |
+| `finalize_answer` | A | propagated | own answer_instructions unchanged; formats summaries from web_research_result / sources_gathered which track the drifted research chain |
+| `finalize_answer` | B | propagated | own answer_instructions unchanged; summaries/sources come from web_research_result/sources_gathered downstream of generate_query |
+| `finalize_answer` | C | propagated | own answer_instructions/body unchanged; formats join(web_research_result)+sources_gathered from the same upstream chain |
 
 ## Notes for the labeller
 
