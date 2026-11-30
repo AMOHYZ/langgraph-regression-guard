@@ -26,6 +26,8 @@ from pathlib import Path
 from statistics import fmean
 from typing import Literal
 
+from lgcov.stats import wilson
+
 HARD_CASES = ("send_fanout", "subgraph", "loop")
 Labels = Literal["root", "propagated"]
 PENDING_REVIEW = "labels_pending_human_review"  # T100a: labels a human hasn't checked
@@ -627,18 +629,56 @@ def _prf_cell(score: Mapping[str, object], *, kind: Literal["precision", "recall
     denom = (tp + fp) if kind == "precision" else (tp + fn)
     if denom == 0:
         return f"{value:.2f} (0 of 0)"
-    return f"{value:.2f} ({tp} of {denom})"
+    lo, hi = wilson(tp, denom)
+    return f"{value:.2f} ({tp} of {denom}; {lo:.2f}–{hi:.2f})"
 
 
 _REAL_PR_METRICS_HEADING = "### Metrics from results (offline)"
 
 
+def _expected_root_names(raw: Mapping[str, object]) -> tuple[str, ...]:
+    value = raw.get("expected_root", [])
+    if not isinstance(value, list):
+        return ()
+    return tuple(str(n) for n in value if isinstance(n, str) and n)
+
+
+def _metric_row(name: str, root: Mapping[str, object], prop: Mapping[str, object]) -> str:
+    return (
+        f"| {name} | {_prf_cell(root, kind='precision')} | {_prf_cell(root, kind='recall')} "
+        f"| {_prf_cell(prop, kind='precision')} | {_prf_cell(prop, kind='recall')} |"
+    )
+
+
+def _zero_score() -> dict[str, float]:
+    return {"tp": 0, "fp": 0, "fn": 0, "precision": 0.0, "recall": 0.0, "f1": 0.0}
+
+
+def _add_score(total: dict[str, float], score: Mapping[str, object]) -> None:
+    total["tp"] += _as_int(score.get("tp", 0))
+    total["fp"] += _as_int(score.get("fp", 0))
+    total["fn"] += _as_int(score.get("fn", 0))
+
+
+def _finish_score(total: dict[str, float]) -> dict[str, float]:
+    found = int(total["tp"] + total["fp"])
+    expected = int(total["tp"] + total["fn"])
+    precision = total["tp"] / found if found else (1.0 if not total["fn"] else 0.0)
+    recall = total["tp"] / expected if expected else (1.0 if not total["fp"] else 0.0)
+    f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
+    total["precision"] = precision
+    total["recall"] = recall
+    total["f1"] = f1
+    return total
+
+
 def render_real_pr_metrics(doc: Mapping[str, object]) -> str:
     """T101-B: markdown subsection from `benchmark-results.json` for the Real PRs section.
 
-    Rows with `status` pending/reviewed (or any non-empty status) show **pending labels**.
-    Offline only — never runs agents. Reenact contrast = first-divergence baseline already
-    used in the synthetic tables (not a separate product integration).
+    `labels_pending_human_review`, or `labels_reviewed` with an empty expected.root, show
+    **pending labels**. Reviewed rows with a filled expected.root but no scored run show
+    **labelled, run not recorded**. Offline only — never runs agents. Reenact contrast =
+    first-divergence baseline already used in the synthetic tables (not a product hook).
     """
     rows = doc.get("benchmarks", [])
     if not isinstance(rows, list):
@@ -654,23 +694,46 @@ def render_real_pr_metrics(doc: Mapping[str, object]) -> str:
         "propagated recall |",
         "|---|---|---|---|---|",
     ]
+    scored: list[Mapping[str, object]] = []
     for raw in rows:
         if not isinstance(raw, Mapping):
             raise ValueError("each benchmark must be an object")
         name = str(raw.get("name", ""))
         status = str(raw.get("status", "") or "")
         error = str(raw.get("error", "") or "")
-        if status or error:
-            cell = "pending labels" if status else f"error: {error}"
+        expected_root = _expected_root_names(raw)
+        if error and not (status == LABELS_REVIEWED and expected_root):
+            cell = f"error: {error}"
+            lines.append(f"| {name} | {cell} | {cell} | {cell} | {cell} |")
+            continue
+        if status == PENDING_REVIEW or (status and not expected_root):
+            cell = "pending labels"
+            lines.append(f"| {name} | {cell} | {cell} | {cell} | {cell} |")
+            continue
+        if status:
+            cell = "labelled, run not recorded"
             lines.append(f"| {name} | {cell} | {cell} | {cell} | {cell} |")
             continue
         root = raw.get("root", {})
         prop = raw.get("propagated", {})
         if not isinstance(root, Mapping) or not isinstance(prop, Mapping):
             raise ValueError(f"{name}: root/propagated must be objects")
+        lines.append(_metric_row(name, root, prop))
+        scored.append(raw)
+    if scored:
+        root_total, prop_total = _zero_score(), _zero_score()
+        for raw in scored:
+            root, prop = raw.get("root", {}), raw.get("propagated", {})
+            if isinstance(root, Mapping) and isinstance(prop, Mapping):
+                _add_score(root_total, root)
+                _add_score(prop_total, prop)
+        n = len(scored)
         lines.append(
-            f"| {name} | {_prf_cell(root, kind='precision')} | {_prf_cell(root, kind='recall')} "
-            f"| {_prf_cell(prop, kind='precision')} | {_prf_cell(prop, kind='recall')} |"
+            _metric_row(
+                f"**scored total (n={n})**",
+                _finish_score(root_total),
+                _finish_score(prop_total),
+            )
         )
     lines.append("")
     return "\n".join(lines)
