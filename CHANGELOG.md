@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **T171 packs.** Three real-PR label packs now carry `label_source: agent-panel-3` with three votes and a 2-of-3 majority per worksheet node.
 - **Action pin.** Workflow examples use `@v0.7.0` (README one-job / nightly / two-job, `docs/verdict-actions.md`, `examples/demo_agent/.github/workflows/lgcov.yml`).
 
 ## 0.7.0 (2026-11-25)
