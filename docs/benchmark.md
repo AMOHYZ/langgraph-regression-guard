@@ -10,7 +10,7 @@ Each kind of evidence has its own section, and their numbers never combine: demo
 
 ## Limitations
 
-- **One real PR (n=1).** Both runs are the same PR and question, so they aren't two data points.
+- **Two real PRs; scored n=1.** #81 is the scored live row. #163 is `abstained (precision undefined, recall 0/6)`, not a failed 0 of 0 / 0 of 6. The two #163 live pilots are the same PR and question, so they aren't two data points.
 - **The edited-node baseline ties lgcov on single-node edits,** on recall, 1.00 (20 of 20) each, and on coverage, 1.00 (44 of 44) each. lgcov is ahead only on case-level precision, 0.45 against 0.35: see [Synthetic](#synthetic).
 - **`lgcov ci` tells an added node from a newly reached one when the baseline holds `graph` and isn't stale (T243 / T238).** The synthetic bench gives lgcov both graphs, so a node a route stopped or started reaching is propagated there, and exact match on all edits is 1.00 (31 of 31): see [Per node](#per-node). Without a trusted `graph`, a node only the PR reached still reads inconclusive either way and blocks either way. `lgcov bench` gives real rows both graphs too: each side saves the node names of the graph it ran (T242), and `--from-runs` reads them. Runs kept before that have none, so there a node only one side ran stays inconclusive.
 - **Drift roots still flag every harmless edit (T262); harmed-root does not.** lgcov names a root on 24 of 24 harmless synthetic cases, and both node-naming baselines flag 24 of 24 too. With the suite's code-check taxonomies, enforced-root false flags under `fail-on: harmed-root` are 0.25 (6 of 24), and measured recall is 0.83 (10 of 12) (rooted cases unmeasured: 0.53 (29 of 55)). By taxonomy tag: requirement 0.17 FF / 0.82 recall; format 0.08 FF / 1.00 recall. On edits the diff can't pin to one node, it names a root on 14 of 14 harmless cases.
@@ -18,7 +18,7 @@ Each kind of evidence has its own section, and their numbers never combine: demo
 - **Synthetic cases come from our own generator,** so they share its assumptions about what an edit looks like; real PRs (T171) are the check.
 - **Usage counts are pending.** Request, token and error counts for the `gpt-6-luna` runs and the pilot still have to come from the usage page: see [Cost per run](#cost-per-run).
 - **lgcov's root label needs recorded samples to separate model noise.** Base run against itself gave the same root and propagated labels as both #163 runs, so #163's 1 of 1 can't be told apart from model noise without `samples`, and real-PR root precision doesn't test the kill criterion yet: see [A/A noise floor](#aa-noise-floor). The gate reads base's recorded `samples` when present (T229). `lgcov bench --noise-repeats 3` gave no false alarm on one later base-against-base run ([A/A at K=3](#aa-at-k3)).
-- **More real PRs (T171) are pending,** so there are no numbers for them.
+- **gemini-fullstack-90 and gemini-fullstack-35 are still labelled, run not recorded.** #81 numbers come from the live keep-runs table, not from `--from-runs` JSON in this tree.
 
 ## Demo fixtures
 
@@ -322,25 +322,51 @@ uv run lgcov bench --synthetic
 This replaces only this section. Plain `lgcov bench` rewrites the whole file, so run this again after it.
 ## Real PRs
 
-A pilot, not a precision guarantee. Four yaml rows sit under [benchmark/](benchmark/): #163 plus three T171 packs promoted to `status: labels_reviewed`. Only **open_deep_research-163** is scored, from recorded fixture runs (`tests/fixtures/bench_runs/open_deep_research-163/`) via `lgcov bench --from-runs` then `--fill-real-prs`. No paid calls, no `--live`. gemini-fullstack-90, gemini-fullstack-35, and local-deep-researcher-81 are **labelled, run not recorded**. **#81 recording is pending on a personal Mac with local Ollama** (`bash scripts/record-ldr-81.sh`); this tree does not invent #81 precision/recall. Narrative tables below stay hand-written; the offline metrics table is filled by `--fill-real-prs`. The first hand run used `gpt-4.1`; the second, `gpt-6-luna`, is at the end. After #81's run dir lands we will relabel #163 as `abstained (precision undefined, recall 0/6)` (today's fill still shows 0.00 of 0 / 0 of 6).
+A pilot, not a precision guarantee. Four yaml rows sit under [benchmark/](benchmark/): #163 plus three T171 packs promoted to `status: labels_reviewed`. **local-deep-researcher-81** is scored from the live Mac `lgcov bench --keep-runs` table (same process as keep-runs then score). `--from-runs` cannot run here: hashed `base.json`/`head.json` are not in this tree (`RUN_DIR` stayed on the Mac). Do not invent keep-run JSON. **#163** is `abstained (precision undefined, recall 0/6)`, not failed: saved-run T162 named no root. gemini-fullstack-90 and gemini-fullstack-35 remain **labelled, run not recorded**. Narrative tables below stay hand-written. The first #163 hand run used `gpt-4.1`; the second, `gpt-6-luna`, is at the end.
 
 **Labels.** gemini-fullstack-90, gemini-fullstack-35, and local-deep-researcher-81: `labels: agent-panel-3 (single model family), unanimous on 13/13 nodes`. open_deep_research-163 keeps its existing human-reviewed labels ([open_deep_research-163.yaml](benchmark/open_deep_research-163.yaml)); that pack is not agent-panel-3.
 
 ### Metrics from results (offline)
 
-Filled offline from `benchmark-results.json` (T101-B). Does not rewrite the hand narrative below. **Reenact contrast** here means the same *first divergence* baseline the synthetic tables already compare against — not a Reenact product hook.
+Filled from the live keep-runs table for #81 (`lgcov.stats.wilson` 95% CIs on each cell's count: `tp of tp+fp` for precision, `tp of tp+fn` for recall). Not from `--from-runs` JSON in this tree, and not from `--fill-real-prs`. Does not rewrite the hand narrative below. **Reenact contrast** here means the same *first divergence* baseline the synthetic tables already compare against — not a Reenact product hook. A/A is not a scored row.
 
 | PR / benchmark | root precision | root recall | propagated precision | propagated recall |
 |---|---|---|---|---|
 | gemini-fullstack-35 | labelled, run not recorded | labelled, run not recorded | labelled, run not recorded | labelled, run not recorded |
 | gemini-fullstack-90 | labelled, run not recorded | labelled, run not recorded | labelled, run not recorded | labelled, run not recorded |
-| local-deep-researcher-81 | labelled, run not recorded | labelled, run not recorded | labelled, run not recorded | labelled, run not recorded |
-| open_deep_research-163 | 0.00 (0 of 0) | 0.00 (0 of 6; 0.00–0.39) | 0.00 (0 of 0) | 0.00 (0 of 1; 0.00–0.79) |
-| **scored total (n=1)** | 0.00 (0 of 0) | 0.00 (0 of 6; 0.00–0.39) | 0.00 (0 of 0) | 0.00 (0 of 1; 0.00–0.79) |
+| local-deep-researcher-81 | 1.00 (1 of 1; 0.21–1.00) | 0.33 (1 of 3; 0.06–0.79) | 0.00 (0 of 0) | 0.00 (0 of 1; 0.00–0.79) |
+| open_deep_research-163 | abstained (precision undefined, recall 0/6) | abstained (precision undefined, recall 0/6) | abstained (precision undefined, recall 0/6) | abstained (precision undefined, recall 0/6) |
+| **scored total (n=1)** | 1.00 (1 of 1; 0.21–1.00) | 0.33 (1 of 3; 0.06–0.79) | 0.00 (0 of 0) | 0.00 (0 of 1; 0.00–0.79) |
+
+### Live T162 score (#81)
+
+Mac `bash scripts/record-ldr-81.sh`, 2026-11-30. `RUN_DIR=/Users/a.hussein/Downloads/Personal/langgraph-regression-guard/lgcov-bench/ldr-81/runs-20261130-071823/local-deep-researcher-81` — not on this VM. Wilson via `lgcov.stats.wilson` (z=1.96): root P n=1 named (`finalize_summary`), R n=3 expected; propagated P n=0 named (CI omitted, denom 0), R n=1 expected (`web_research`).
+
+Keep-runs table (not A/A):
+
+| benchmark | root | propagated | found root | expected root | time | |
+|---|---|---|---|---|---|---|
+| local-deep-researcher-81 | 1.00 / 0.33 / 0.50 | 0.00 / 0.00 / 0.00 | `finalize_summary` | `finalize_summary`, `reflect_on_summary`, `summarize_sources` | 507.33 s | ❌ known gap (loop) |
+
+**A/A (not scored as #81):** `A/A pass: lgcov named no root`. Root 0.00/0.00, found root —, expected the three summary nodes. Inconclusive: `web_research` (`drifted with no changed node before it: a change outside node code, an edited recording, or a live call's variation`). Time 239.70 s. aa-runs dir existed.
+
+**Search stub:** missed in practice. Both A/A and record still executed `with DDGS() as ddgs` in cloned `utils.py:175` on base and head. Head queries were not replayed from `tests/fixtures/search/local-deep-researcher-81.json` (empty `by_query`). Page fetch 403/418 is separate. Count live DDG as a search-stub miss.
+
+**Misses on #81** (panel label vs lgcov verdict):
+
+| node | panel | lgcov |
+|---|---|---|
+| `summarize_sources` | root | inconclusive (`needs live probe; noise threshold pending T211`) |
+| `reflect_on_summary` | root | inconclusive (`needs live probe; noise threshold pending T211`) |
+| `web_research` | propagated | inconclusive (`drifted with no changed node before it: a change outside node code, an edited recording, or a live call's variation`) |
+
+Hit (not a miss): `finalize_summary` panel root, lgcov root. Unaffected: `generate_query`. `route_research` is a router, off the worksheet.
+
+**Verdict (#81 vs 80% kill line).** Root precision 1 of 1 (Wilson 95% 0.21–1.00) sits on the 80% kill line only as a point estimate; the interval is 0.21–1.00. Root recall 1 of 3 (0.06–0.79). Propagated named none (0 of 0 precision; recall 0 of 1, 0.00–0.79).
 
 ### Offline T162 score (#163)
 
-Scored from saved runs with T162 fingerprint+probe labels (`lgcov bench docs/benchmark --only open_deep_research-163 --from-runs tests/fixtures/bench_runs`). Wilson 95% CIs are on the count in each cell (`tp of tp+fp` for precision, `tp of tp+fn` for recall). Totals include only scored rows (n=1). The first-drift KPI table below is the earlier live pilot; it is not this fill.
+**Abstained** (precision undefined, recall 0/6), not failed. Scored from saved runs with T162 fingerprint+probe labels (`lgcov bench docs/benchmark --only open_deep_research-163 --from-runs tests/fixtures/bench_runs`). Wilson 95% CIs are on the count in each cell (`tp of tp+fp` for precision, `tp of tp+fn` for recall). Totals above include only the scored live row (#81, n=1). The first-drift KPI table below is the earlier live pilot; it is not this fill.
 
 **Misses on #163** (panel label vs lgcov verdict):
 
@@ -356,7 +382,7 @@ Scored from saved runs with T162 fingerprint+probe labels (`lgcov bench docs/ben
 
 lgcov also called `research_supervisor` inconclusive (`no fingerprint: a subgraph or the like (T193)`); that name is not a panel label.
 
-**Verdict (#163 vs 80% kill line).** Offline T162 scores name no root (precision 0 of 0, recall 0 of 6, Wilson 95% on recall 0.00–0.39). That misses the 80% root-precision kill line; there is no precision lower bound to compare because lgcov named none. The misses share one cause: these saved runs cannot probe live model nodes and do not record inner subgraph units, so every labelled root is either unprobed or invisible.
+**Verdict (#163 vs 80% kill line).** Offline T162 scores name no root (precision 0 of 0, recall 0 of 6, Wilson 95% on recall 0.00–0.39). That is **abstained (precision undefined, recall 0/6)**, not a failed 0.00 row: there is no precision lower bound because lgcov named none. The misses share one cause: these saved runs cannot probe live model nodes and do not record inner subgraph units, so every labelled root is either unprobed or invisible.
 
 There is no `lgcov bench --dry`. Closest offline check per unrecorded row: `lgcov bench docs/benchmark --only <row>` (lists `labels reviewed, not run`; no agent, $0).
 
@@ -366,7 +392,7 @@ There is no `lgcov bench --dry`. Closest offline check per unrecorded row: `lgco
 |---|---|---|---|
 | gemini-fullstack-90 | Google Gemini: `gemini-2.0-flash` (query + Google Search grounding), `gemini-2.5-flash-preview-04-17` (reflection), `gemini-2.5-pro-preview-05-06` (answer). Needs `GEMINI_API_KEY`. | no | ~$0.80–$2.00 (token + Search grounding; 3 initial queries, max 2 research loops, both sides) |
 | gemini-fullstack-35 | Same Gemini defaults and Search grounding as #90. | no | ~$0.80–$2.00 (same graph shape) |
-| local-deep-researcher-81 | Default `llm_provider: ollama`, `local_llm: llama3.2`, `search_api: duckduckgo`. LM Studio optional. | **yes**, if Ollama is local with `llama3.2` pulled and DuckDuckGo is left as search | **$0** LLM; $0 search on default DuckDuckGo. Tavily/Perplexity would add paid search. |
+| local-deep-researcher-81 | Default `llm_provider: ollama`, `local_llm: llama3.2`, `search_api: duckduckgo`. LM Studio optional. | **yes** — recorded 2026-11-30 on a personal Mac (`scripts/record-ldr-81.sh`) | **$0** LLM; live DuckDuckGo (search stub missed; see above). |
 
 ### Benchmark KPIs
 
