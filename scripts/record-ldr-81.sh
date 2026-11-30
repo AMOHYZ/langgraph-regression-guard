@@ -15,9 +15,10 @@
 #   exports LGCOV_OLLAMA_SEED=0; lgcov.bench_side wraps ChatOllama to pass seed=0.
 #   SEARCH_API stays duckduckgo. Do not set Tavily/Perplexity/OpenAI/Gemini keys.
 #
-# After clone, this script installs that repo into the same uv env as `lgcov bench`
-# so head-side Ollama client imports succeed. First install is a few extra minutes;
-# later runs reuse the clone and the env.
+# After clone: uv sync once (lgcov lockfile), then `uv pip install -e` the clone
+# into that env so head-side Ollama client imports succeed. Every later `uv run`
+# uses `--no-sync` so lockfile sync cannot uninstall langchain-ollama. First
+# install is a few extra minutes; later runs reuse the clone and the env.
 #
 # Usage (from the langgraph-regression-guard checkout):
 #   bash scripts/record-ldr-81.sh
@@ -72,8 +73,8 @@ git -C "$CLONE" cat-file -t 6ca0d4625ef7144513845928d7f32ed0ff56ada1 >/dev/null
 echo "Install local-deep-researcher into the uv env used by lgcov bench..." >&2
 uv pip install -e "$CLONE" \
   || die "stop: could not install $CLONE into the uv env (need langchain-ollama)."
-uv run python -c 'import langchain_ollama; from ollama_deep_researcher.graph import graph' \
-  || die "stop: cannot import langchain_ollama / ollama_deep_researcher.graph in the uv env used by lgcov bench. Install the cloned repo (uv pip install -e docs/benchmark/repos/local-deep-researcher) and retry."
+uv run --no-sync python -c 'import langchain_ollama; from ollama_deep_researcher.graph import graph' \
+  || die "stop: cannot import langchain_ollama / ollama_deep_researcher.graph in the uv env used by lgcov bench (after uv sync + editable clone install). Retry with bash scripts/record-ldr-81.sh; do not pip-install before the script."
 
 export LLM_PROVIDER=ollama
 export LOCAL_LLM=llama3.2
@@ -131,7 +132,7 @@ AA_JSON="$WORKDIR/aa.json"
 AA_MD="$WORKDIR/aa.md"
 
 echo "A/A: base vs base --live (pass = no named root; INCONCLUSIVE OK)" >&2
-uv run lgcov bench "$aa_yaml" --only local-deep-researcher-81 --live \
+uv run --no-sync lgcov bench "$aa_yaml" --only local-deep-researcher-81 --live \
   --keep-runs "$AA_KEEP" --json "$AA_JSON" --out "$AA_MD"
 
 python3 - "$AA_JSON" <<'PY'
@@ -152,7 +153,7 @@ print("A/A pass: lgcov named no root", file=sys.stderr)
 PY
 
 echo "Record base+head with --keep-runs (status cleared; expected.root/propagated kept)" >&2
-uv run lgcov bench "$WORKDIR" --only local-deep-researcher-81 \
+uv run --no-sync lgcov bench "$WORKDIR" --only local-deep-researcher-81 \
   --keep-runs "$RUN_KEEP" \
   --out "$WORKDIR/record.md" --json "$WORKDIR/record.json"
 

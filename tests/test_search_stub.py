@@ -118,11 +118,22 @@ def test_record_ldr_81_script_installs_clone_deps_and_imports_before_aa() -> Non
     text = (Path(__file__).resolve().parents[1] / "scripts" / "record-ldr-81.sh").read_text(
         encoding="utf-8"
     )
+    sync = text.find("\nuv sync\n")
     install = text.find('uv pip install -e "$CLONE"')
     check = text.find(
-        "uv run python -c 'import langchain_ollama; from ollama_deep_researcher.graph import graph'"
+        "uv run --no-sync python -c "
+        "'import langchain_ollama; from ollama_deep_researcher.graph import graph'"
     )
     aa = text.find("A/A:")
+    assert sync != -1
     assert install != -1
     assert check != -1
-    assert 0 <= install < check < aa
+    assert 0 <= sync < install < check < aa
+    assert text.count("\nuv sync\n") == 1
+    after_install = text[install:]
+    run_lines = [
+        line.strip() for line in after_install.splitlines() if line.strip().startswith("uv run ")
+    ]
+    assert run_lines
+    for line in run_lines:
+        assert line.startswith("uv run --no-sync "), line
