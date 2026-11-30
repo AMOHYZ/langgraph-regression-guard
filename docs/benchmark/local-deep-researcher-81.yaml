@@ -1,8 +1,10 @@
 # T171 pack promoted (T101-B): langchain-ai/local-deep-researcher#81.
 # Labels: agent-panel-3 (single model family), unanimous on 5/5 worksheet nodes.
 # status: labels_reviewed — confirmed, but no recorded runs here. Do not invent runs.
+# scripts/record-ldr-81.sh clones the agent at repo: and strips status so bench can run.
 status: labels_reviewed
 graph: src/ollama_deep_researcher/graph.py:graph
+repo: repos/local-deep-researcher
 base_ref: 24db21faae75ccceb18b5a048e0416e2da45ab47
 head_ref: 6ca0d4625ef7144513845928d7f32ed0ff56ada1
 pythonpath: [src]

@@ -258,6 +258,7 @@ from lgcov.sampling import (
     render_kpi_table,
     worse_case_lines,
 )
+from lgcov.search_stub import LDR81, default_fixture, read_misses
 from lgcov.slices import Group, group_kpis, groups_exit, render_groups
 from lgcov.snapshot import Edge, GraphSnapshot, snapshot_from_compiled
 from lgcov.synthetic import (
@@ -3817,6 +3818,19 @@ class _CantImport(_SideFailed):
     """T166: one side of a benchmark couldn't load its graph, so nothing was run for it."""
 
 
+def _ldr81_search_env(b: Benchmark, misses: Path) -> dict[str, str]:
+    """Pin DuckDuckGo for this row only: first query is live, later runs replay the fixture."""
+    if b.name != LDR81:
+        return {}
+    fixture = Path(os.environ.get("LGCOV_SEARCH_FIXTURE") or default_fixture())
+    return {
+        "LGCOV_SEARCH_STUB": LDR81,
+        "LGCOV_SEARCH_FIXTURE": str(fixture.resolve()),
+        "LGCOV_SEARCH_MISSES": str(misses.resolve()),
+        "LGCOV_OLLAMA_SEED": os.environ.get("LGCOV_OLLAMA_SEED", "0"),
+    }
+
+
 def _run_side(b: Benchmark, side: str, root: Path, *args: str) -> None:
     """T166: one step of one side, in its own process (lgcov.bench_side). The side's root and
     `pythonpath` come first on its path, ahead of anything installed, and it inherits the
@@ -3909,6 +3923,8 @@ def _bench_one(
     start = perf_counter()
     worktrees: list[Path] = []
     base_files: dict[Path, str | None] = {}  # T242: base's, as base's own process wrote them
+    misses: tuple[str, ...] = ()
+    pinned_keys: dict[str, str | None] = {}
     try:
         with tempfile.TemporaryDirectory() as tmp:
             try:
@@ -3920,6 +3936,10 @@ def _bench_one(
                 saved, fresh = here / "base.json", here / "head.json"
                 base_names, head_names = (here / name for name in _NODES)
                 cases.write_text(json.dumps(list(b.cases)), encoding="utf-8")
+                misses_file = (keep or Path(tmp)) / "search-misses.jsonl"
+                pinned = _ldr81_search_env(b, misses_file)
+                pinned_keys = {k: os.environ.get(k) for k in pinned}
+                os.environ.update(pinned)
                 _run_side(b, "head", head_root, "check", head_target)
                 recording = [base_target, str(cases), str(saved), f"--nodes={base_names}"]
                 _run_side(b, "base", base_root, "record", *recording)
@@ -3946,7 +3966,13 @@ def _bench_one(
                 if repeats and repeat:
                     sides = {"base": (base_root, base_target), "head": (head_root, head_target)}
                     noise = _repeats(b, Path(tmp), sides, saved, repeat, repeats, runs)
+                misses = read_misses(misses_file)
             finally:
+                for key, previous in pinned_keys.items():
+                    if previous is None:
+                        os.environ.pop(key, None)
+                    else:
+                        os.environ[key] = previous
                 _put_back(base_files)  # T238: head's code has run since, and could write them
                 for worktree in worktrees:
                     remove = ["git", "-C", str(worktree), "worktree", "remove", "--force", "."]
@@ -3959,7 +3985,10 @@ def _bench_one(
         failed = getattr(exc, "stderr", "") or str(exc)
         error = f"{type(exc).__name__}: {str(failed).strip()[:200]}"
         return _error_row(b, error, perf_counter() - start)
-    return _labelled(b, (runs, heads), drifts, probes, perf_counter() - start, noise, graphs)
+    return replace(
+        _labelled(b, (runs, heads), drifts, probes, perf_counter() - start, noise, graphs),
+        search_misses=misses,
+    )
 
 
 def _bench_saved(b: Benchmark, folder: Path) -> Result:
@@ -3978,7 +4007,8 @@ def _bench_saved(b: Benchmark, folder: Path) -> Result:
         list(compared_run(r, f.steps, (), None).drifts) for r, f in zip(runs, fresh, strict=True)
     ]
     graphs = (base_nodes, head_nodes)
-    return _labelled(b, (runs, fresh), drifts, {}, perf_counter() - start, graphs=graphs)
+    row = _labelled(b, (runs, fresh), drifts, {}, perf_counter() - start, graphs=graphs)
+    return replace(row, search_misses=read_misses(folder / "search-misses.jsonl"))
 
 
 def _labelled(
