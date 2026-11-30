@@ -417,6 +417,7 @@ class Result:
     first_drift: tuple[str, ...] = ()  # T162: the first node to drift in some run
     inconclusive: tuple[tuple[str, str], ...] = ()  # T162: (node, why), sorted
     noise: tuple[tuple[str, NoiseCheck], ...] = ()  # T211: each repeated node's evidence, sorted
+    search_misses: tuple[str, ...] = ()  # T101-B: DuckDuckGo queries recorded live on #81
 
     @property
     def pending(self) -> bool:
@@ -552,6 +553,15 @@ def render_markdown(results: Sequence[Result], command: str, date: str, source: 
             for r in results
             for n, c in r.noise
         ]
+    if any(r.search_misses for r in results):
+        lines += ["", "## Search misses", ""]
+        for r in results:
+            if not r.search_misses:
+                continue
+            queries = ", ".join(f"`{q}`" for q in r.search_misses)
+            lines.append(
+                f"- `{r.name}`: {len(r.search_misses)} live DuckDuckGo miss(es): {queries}"
+            )
     lines += ["", "Reproduce:", "", "```bash", command, "```", ""]
     return "\n".join(lines)
 
@@ -587,6 +597,7 @@ def results_json(results: Sequence[Result]) -> str:
                 "first_drift": list(r.first_drift),
                 "inconclusive": dict(r.inconclusive),
                 "noise": {n: {**asdict(c), "verdict": c.verdict} for n, c in r.noise},
+                "search_misses": list(r.search_misses),
             }
             for r in results
         ],

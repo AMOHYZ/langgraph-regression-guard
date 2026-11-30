@@ -22,6 +22,7 @@ nothing ran. Exit 1: it failed later.
 """
 
 import json
+import os
 import sys
 from dataclasses import asdict
 from pathlib import Path
@@ -40,6 +41,7 @@ from lgcov.cassette import (
 )
 from lgcov.cli import CANT_IMPORT, _load_graph, _say_replay_notes
 from lgcov.messages import encode
+from lgcov.search_stub import append_misses, maybe_install_from_env
 from lgcov.snapshot import snapshot_from_compiled
 
 
@@ -70,6 +72,7 @@ def side_main(argv: list[str]) -> int:
     except Exception as exc:
         print(f"{type(exc).__name__}: {exc}", file=sys.stderr)
         return CANT_IMPORT
+    store = maybe_install_from_env()
     try:
         for out in map(Path, nodes):  # T242: before any case runs, so a later crash leaves them
             out.parent.mkdir(parents=True, exist_ok=True)
@@ -102,6 +105,10 @@ def side_main(argv: list[str]) -> int:
     except Exception as exc:  # user graph code can raise anything: the parent reports it
         print(f"{type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
+    if store is not None and store.session_misses:
+        print(f"search misses: {json.dumps(list(store.session_misses))}")
+        if log := os.environ.get("LGCOV_SEARCH_MISSES"):
+            append_misses(Path(log), store.session_misses)
     return 0
 
 

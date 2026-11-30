@@ -14,4 +14,4 @@ After review, promote a pack into a `docs/benchmark/*.yaml` row with
 |---|---|---|
 | [gemini-fullstack-90.md](gemini-fullstack-90.md) | google-gemini/gemini-fullstack-langgraph-quickstart#90 | promoted — `labels_reviewed`, run not recorded |
 | [gemini-fullstack-35.md](gemini-fullstack-35.md) | google-gemini/gemini-fullstack-langgraph-quickstart#35 | promoted — `labels_reviewed`, run not recorded |
-| [local-deep-researcher-81.md](local-deep-researcher-81.md) | langchain-ai/local-deep-researcher#81 | promoted — `labels_reviewed`, run not recorded |
+| [local-deep-researcher-81.md](local-deep-researcher-81.md) | langchain-ai/local-deep-researcher#81 | promoted — `labels_reviewed`; live keep-runs scored (hashed copies pending) |

@@ -137,6 +137,8 @@ def test_promoted_t171_rows_are_labels_reviewed(
     assert b.status == "labels_reviewed"
     assert b.root == root
     assert b.propagated == propagated
+    if stem == "local-deep-researcher-81":
+        assert b.repo == "repos/local-deep-researcher"
 
 
 def test_the_163_row_validates_against_the_benchmark_schema() -> None:
@@ -411,6 +413,16 @@ def test_a_noise_check_s_evidence_is_in_the_results_json_and_the_report() -> Non
     md = render_markdown([row], "lgcov bench", "2026-11-13")
     assert f"- `aa`: `a`: {verdict}: spread 0.300, nearest head sample 0.000" in md
     assert "Noise checks" not in render_markdown([_result("x", set(), set())], "lgcov bench", "")
+
+
+def test_search_misses_are_in_the_results_json_and_the_report() -> None:
+    row = replace(_result("local-deep-researcher-81", set(), set()), search_misses=("q1", "q2"))
+    [saved] = json.loads(results_json([row]))["benchmarks"]
+    assert saved["search_misses"] == ["q1", "q2"]
+    md = render_markdown([row], "lgcov bench", "2026-11-30")
+    assert "## Search misses" in md
+    assert "- `local-deep-researcher-81`: 2 live DuckDuckGo miss(es): `q1`, `q2`" in md
+    assert "Search misses" not in render_markdown([_result("x", set(), set())], "lgcov bench", "")
 
 
 # T230: "propagated" means the node's input differed. An unchanged node that drifts on the same

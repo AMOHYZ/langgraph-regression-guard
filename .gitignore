@@ -227,3 +227,7 @@ __marimo__/
 
 # T195: private labelling / report copy (never commit notes, reports, or keys)
 /tolerant-pilot/
+
+# T101-B: cloned real-PR agents and local keep-runs (Mac recording, not committed)
+/docs/benchmark/repos/
+/lgcov-bench/

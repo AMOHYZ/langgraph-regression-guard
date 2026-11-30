@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- **T101-B real-PR precision.** `--fill-real-prs` scores `labels_reviewed` rows that have `expected.root`; empty-expected stays pending labels. #163 filled from saved runs; three T171 packs are labelled, run not recorded.
+- **T101-B #81 live record.** Mac keep-runs filled #81 Real PRs (root 1.00/0.33/0.50, propagated 0.00/0.00/0.00; Wilson on the counts); #163 abstained (precision undefined, recall 0/6). Search stub missed (live `DDGS()` on base and head). Hashed `RUN_DIR` copies still pending.
+- **T101-B real-PR precision.** `--fill-real-prs` scores `labels_reviewed` rows that have `expected.root`; empty-expected stays pending labels. #81 filled from the live keep-runs table; #163 abstained (precision undefined, recall 0/6); gemini #90/#35 remain labelled, run not recorded.
 - **T171 packs.** Three real-PR label packs now carry `label_source: agent-panel-3` with three votes and a 2-of-3 majority per worksheet node.
 - **Action pin.** Workflow examples use `@v0.7.0` (README one-job / nightly / two-job, `docs/verdict-actions.md`, `examples/demo_agent/.github/workflows/lgcov.yml`).
 
