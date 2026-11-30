@@ -113,6 +113,32 @@ _ROW: dict[str, object] = {
 }
 
 
+PROMOTED_PACKS: tuple[tuple[str, frozenset[str], frozenset[str]], ...] = (
+    (
+        "gemini-fullstack-90",
+        frozenset({"generate_query"}),
+        frozenset({"web_research", "reflection", "finalize_answer"}),
+    ),
+    ("gemini-fullstack-35", frozenset({"finalize_answer"}), frozenset()),
+    (
+        "local-deep-researcher-81",
+        frozenset({"summarize_sources", "reflect_on_summary", "finalize_summary"}),
+        frozenset({"web_research"}),
+    ),
+)
+
+
+@pytest.mark.parametrize(("stem", "root", "propagated"), PROMOTED_PACKS)
+def test_promoted_t171_rows_are_labels_reviewed(
+    stem: str, root: frozenset[str], propagated: frozenset[str]
+) -> None:
+    path = Path(__file__).resolve().parents[1] / "docs" / "benchmark" / f"{stem}.yaml"
+    b = parse_benchmark(path.stem, yaml.safe_load(path.read_text("utf-8")), path.parent)
+    assert b.status == "labels_reviewed"
+    assert b.root == root
+    assert b.propagated == propagated
+
+
 def test_the_163_row_validates_against_the_benchmark_schema() -> None:
     b = parse_benchmark(ROW_163.stem, yaml.safe_load(ROW_163.read_text("utf-8")), ROW_163.parent)
     assert b.status == "labels_reviewed"
@@ -528,8 +554,8 @@ def test_real_pr_metrics_from_json_marks_pending_and_keeps_narrative() -> None:
     section = render_real_pr_metrics(doc)
     assert "### Metrics from results (offline)" in section
     assert (
-        "| open_deep_research-163 | 1.00 (1 of 1) | 0.17 (1 of 6) | 0.50 (1 of 2) | 1.00 (1 of 1) |"
-        in section
+        "| open_deep_research-163 | 1.00 (1 of 1; 0.21–1.00) | 0.17 (1 of 6; 0.03–0.56) | "
+        "0.50 (1 of 2; 0.09–0.91) | 1.00 (1 of 1; 0.21–1.00) |" in section
     )
     assert (
         "| gemini-fullstack-90 | pending labels | pending labels | pending labels |"
@@ -556,6 +582,85 @@ def test_real_pr_metrics_from_json_marks_pending_and_keeps_narrative() -> None:
     assert "more hand text" in filled
     assert "old table" not in filled
     assert (
-        "| open_deep_research-163 | 1.00 (1 of 1) | 0.17 (1 of 6) | 0.50 (1 of 2) | 1.00 (1 of 1) |"
-        in filled
+        "| open_deep_research-163 | 1.00 (1 of 1; 0.21–1.00) | 0.17 (1 of 6; 0.03–0.56) | "
+        "0.50 (1 of 2; 0.09–0.91) | 1.00 (1 of 1; 0.21–1.00) |" in filled
+    )
+
+
+def test_labels_reviewed_with_expected_root_is_scored_not_pending_labels() -> None:
+    """T101-B: reviewed labels plus a filled expected.root are scored, not 'pending labels'."""
+    from lgcov.attribution import render_real_pr_metrics
+
+    scored = {
+        "name": "open_deep_research-163",
+        "root": {
+            "tp": 0,
+            "fp": 0,
+            "fn": 6,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+        },
+        "propagated": {
+            "tp": 0,
+            "fp": 0,
+            "fn": 1,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+        },
+        "status": "",
+        "error": "",
+        "expected_root": [
+            "write_research_brief",
+            "research_supervisor.supervisor",
+        ],
+    }
+    labelled = {
+        "name": "gemini-fullstack-90",
+        "root": {"tp": 0, "fp": 0, "fn": 0, "precision": 0.0, "recall": 0.0, "f1": 0.0},
+        "propagated": {"tp": 0, "fp": 0, "fn": 0, "precision": 0.0, "recall": 0.0, "f1": 0.0},
+        "status": "labels_reviewed",
+        "error": "",
+        "expected_root": ["generate_query"],
+    }
+    empty = {
+        "name": "empty-expected",
+        "root": {"tp": 0, "fp": 0, "fn": 0, "precision": 0.0, "recall": 0.0, "f1": 0.0},
+        "propagated": {"tp": 0, "fp": 0, "fn": 0, "precision": 0.0, "recall": 0.0, "f1": 0.0},
+        "status": "labels_reviewed",
+        "error": "",
+        "expected_root": [],
+    }
+    pending = {
+        "name": "still-pending",
+        "root": {"tp": 0, "fp": 0, "fn": 0, "precision": 0.0, "recall": 0.0, "f1": 0.0},
+        "propagated": {"tp": 0, "fp": 0, "fn": 0, "precision": 0.0, "recall": 0.0, "f1": 0.0},
+        "status": "labels_pending_human_review",
+        "error": "",
+        "expected_root": ["x"],
+    }
+    section = render_real_pr_metrics({"benchmarks": [scored, labelled, empty, pending]})
+    assert "pending labels" not in [
+        cell
+        for line in section.splitlines()
+        if line.startswith("| open_deep_research-163 |")
+        for cell in line.split("|")
+    ]
+    assert (
+        "| open_deep_research-163 | 0.00 (0 of 0) | 0.00 (0 of 6; 0.00–0.39) | 0.00 (0 of 0) | "
+        "0.00 (0 of 1; 0.00–0.79) |" in section
+    )
+    not_recorded = "labelled, run not recorded"
+    assert (
+        f"| gemini-fullstack-90 | {not_recorded} | {not_recorded} | {not_recorded} |"
+        f" {not_recorded} |" in section
+    )
+    assert (
+        "| empty-expected | pending labels | pending labels | pending labels | pending labels |"
+        in section
+    )
+    assert (
+        "| still-pending | pending labels | pending labels | pending labels | pending labels |"
+        in section
     )

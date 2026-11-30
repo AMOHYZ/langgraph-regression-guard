@@ -1,0 +1,18 @@
+# T171 pack promoted (T101-B): google-gemini/gemini-fullstack-langgraph-quickstart#35.
+# Labels: agent-panel-3 (single model family), unanimous on 4/4 worksheet nodes.
+# status: labels_reviewed — confirmed, but no recorded runs here. Do not invent runs.
+status: labels_reviewed
+graph: backend/src/agent/graph.py:graph
+base_ref: fddf107e0a9f6c1f3c45f70031b65a7138a281b1
+head_ref: 3da4c4e4123683f691bd2c158c19102878211ba1
+pythonpath: [backend/src]
+cases:
+  - messages:
+      - {role: user, content: "What is the capital of France?"}
+expected:
+  root: [finalize_answer]
+  propagated: []
+hard_cases: []
+notes: >-
+  Pack: docs/benchmark/label-packs/gemini-fullstack-35.md.
+  generate_query / web_research / reflection are unaffected (docstring-only generate_query).

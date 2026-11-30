@@ -1,0 +1,17 @@
+# T171 pack promoted (T101-B): langchain-ai/local-deep-researcher#81.
+# Labels: agent-panel-3 (single model family), unanimous on 5/5 worksheet nodes.
+# status: labels_reviewed — confirmed, but no recorded runs here. Do not invent runs.
+status: labels_reviewed
+graph: src/ollama_deep_researcher/graph.py:graph
+base_ref: 24db21faae75ccceb18b5a048e0416e2da45ab47
+head_ref: 6ca0d4625ef7144513845928d7f32ed0ff56ada1
+pythonpath: [src]
+cases:
+  - {research_topic: "What is the capital of France?"}
+expected:
+  root: [summarize_sources, reflect_on_summary, finalize_summary]
+  propagated: [web_research]
+hard_cases: [loop]
+notes: >-
+  Pack: docs/benchmark/label-packs/local-deep-researcher-81.md.
+  generate_query is unaffected; route_research is a router, off the worksheet.

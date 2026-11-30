@@ -36,7 +36,9 @@ from lgcov.adoption import (
     save_change_record,
 )
 from lgcov.attribution import (
+    LABELS_REVIEWED,
     NEEDS_LIVE,
+    PENDING_REVIEW,
     ROUTING,
     Benchmark,
     NodeLabels,
@@ -4139,6 +4141,8 @@ def _bench_fill_real_prs(out: Path, results: Path, folder: Path, *, only: tuple[
             "propagated": dict(zero),
             "status": b.status,
             "error": "",
+            "expected_root": sorted(b.root),
+            "expected_propagated": sorted(b.propagated),
         }
     scored = raw.get("benchmarks", [])
     if isinstance(scored, list):
@@ -4148,9 +4152,20 @@ def _bench_fill_real_prs(out: Path, results: Path, folder: Path, *, only: tuple[
             name = str(row.get("name", ""))
             if name not in by_name:
                 continue  # leave synthetic fixtures out of Real PRs
-            if by_name[name].get("status"):
-                continue  # pending/reviewed stay pending labels
-            by_name[name] = dict(row)
+            held = by_name[name]
+            status = str(held.get("status") or "")
+            expected = held.get("expected_root")
+            has_root = isinstance(expected, list) and any(str(n) for n in expected)
+            if status == PENDING_REVIEW or not has_root:
+                continue  # empty-expected / no-labels stay pending labels
+            if status == LABELS_REVIEWED and (row.get("error") or row.get("status")):
+                continue  # labelled, but this JSON row is not a scored run
+            merged = dict(row)
+            merged.setdefault("expected_root", held.get("expected_root", []))
+            if status == LABELS_REVIEWED:
+                merged["status"] = ""  # reviewed + expected.root → scored
+                merged["error"] = ""
+            by_name[name] = merged
     section = render_real_pr_metrics({"benchmarks": list(by_name.values())})
     try:
         doc = out.read_text(encoding="utf-8") if out.exists() else "## Real PRs\n\n"
@@ -4309,7 +4324,8 @@ def _bench_cmd(argv: list[str]) -> int:
         "--fill-real-prs",
         action="store_true",
         help="T101-B: offline — fill ### Metrics from results (offline) under ## Real PRs in "
-        "--out from --json (real yaml rows only; pending/reviewed → pending labels); no agent runs",
+        "--out from --json (real yaml rows only; reviewed+expected.root scored, else pending); "
+        "no agent runs",
     )
     args = ap.parse_args(argv)
     if args.fill_real_prs:

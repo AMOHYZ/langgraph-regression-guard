@@ -3281,6 +3281,95 @@ def test_cli_bench_from_runs_scores_the_saved_163_runs_without_recording(tmp_pat
     assert "--from-runs" in md
 
 
+_MIN_ROW = """
+graph: g.py:graph
+base_ref: a
+head_ref: b
+cases:
+  - {{q: hi}}
+expected:
+  root: {root}
+  propagated: []
+status: {status}
+"""
+
+
+def test_cli_fill_real_prs_scores_labels_reviewed_with_expected_root(tmp_path: Path) -> None:
+    """T101-B: yaml `labels_reviewed` + filled expected.root is scored, not pending labels."""
+    folder = tmp_path / "rows"
+    folder.mkdir()
+    (folder / "scored.yaml").write_text(
+        _MIN_ROW.format(root="[write_research_brief]", status="labels_reviewed"),
+        encoding="utf-8",
+    )
+    (folder / "empty.yaml").write_text(
+        _MIN_ROW.format(root="[]", status="labels_reviewed"), encoding="utf-8"
+    )
+    (folder / "pending.yaml").write_text(
+        _MIN_ROW.format(root="[x]", status="labels_pending_human_review"), encoding="utf-8"
+    )
+    (folder / "labelled.yaml").write_text(
+        _MIN_ROW.format(root="[generate_query]", status="labels_reviewed"), encoding="utf-8"
+    )
+    results = tmp_path / "results.json"
+    results.write_text(
+        json.dumps(
+            {
+                "benchmarks": [
+                    {
+                        "name": "scored",
+                        "root": {
+                            "tp": 0,
+                            "fp": 0,
+                            "fn": 6,
+                            "precision": 0.0,
+                            "recall": 0.0,
+                            "f1": 0.0,
+                        },
+                        "propagated": {
+                            "tp": 0,
+                            "fp": 0,
+                            "fn": 1,
+                            "precision": 0.0,
+                            "recall": 0.0,
+                            "f1": 0.0,
+                        },
+                        "status": "",
+                        "error": "",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    out = tmp_path / "benchmark.md"
+    out.write_text("## Real PRs\n\nHand intro stays.\n\n", encoding="utf-8")
+    assert (
+        main(
+            [
+                "bench",
+                str(folder),
+                "--fill-real-prs",
+                "--json",
+                str(results),
+                "--out",
+                str(out),
+            ]
+        )
+        == 0
+    )
+    md = out.read_text(encoding="utf-8")
+    assert "| scored | pending labels |" not in md
+    assert (
+        "| scored | 0.00 (0 of 0) | 0.00 (0 of 6; 0.00–0.39) | 0.00 (0 of 0) | "
+        "0.00 (0 of 1; 0.00–0.79) |" in md
+    )
+    assert "| empty | pending labels | pending labels | pending labels | pending labels |" in md
+    assert "| pending | pending labels | pending labels | pending labels | pending labels |" in md
+    not_recorded = "labelled, run not recorded"
+    assert f"| labelled | {not_recorded} | {not_recorded} | {not_recorded} | {not_recorded} |" in md
+
+
 def test_cli_bench_from_runs_a_missing_run_is_an_error_row(tmp_path: Path) -> None:
     rows = Path(__file__).resolve().parents[1] / "docs" / "benchmark"
     code, results, _ = _bench(tmp_path, str(rows), "--from-runs", str(tmp_path / "none"))

@@ -322,7 +322,9 @@ uv run lgcov bench --synthetic
 This replaces only this section. Plain `lgcov bench` rewrites the whole file, so run this again after it.
 ## Real PRs
 
-A pilot, not a precision guarantee: one PR, one question, one run per side each time, and lgcov named one root each time. These numbers stay out of the sections above. Narrative tables below are written by hand; `### Metrics from results (offline)` is filled by `lgcov bench --fill-real-prs` (T101-B). The first hand run used `gpt-4.1`; the second, `gpt-6-luna`, is at the end.
+A pilot, not a precision guarantee. Four yaml rows sit under [benchmark/](benchmark/): #163 plus three T171 packs promoted to `status: labels_reviewed`. Only **open_deep_research-163** is scored, from recorded fixture runs (`tests/fixtures/bench_runs/open_deep_research-163/`) via `lgcov bench --from-runs` then `--fill-real-prs`. No paid calls, no `--live`. gemini-fullstack-90, gemini-fullstack-35, and local-deep-researcher-81 are **labelled, run not recorded**. Narrative tables below stay hand-written; the offline metrics table is filled by `--fill-real-prs`. The first hand run used `gpt-4.1`; the second, `gpt-6-luna`, is at the end.
+
+**Labels.** gemini-fullstack-90, gemini-fullstack-35, and local-deep-researcher-81: `labels: agent-panel-3 (single model family), unanimous on 13/13 nodes`. open_deep_research-163 keeps its existing human-reviewed labels ([open_deep_research-163.yaml](benchmark/open_deep_research-163.yaml)); that pack is not agent-panel-3.
 
 ### Metrics from results (offline)
 
@@ -330,22 +332,41 @@ Filled offline from `benchmark-results.json` (T101-B). Does not rewrite the hand
 
 | PR / benchmark | root precision | root recall | propagated precision | propagated recall |
 |---|---|---|---|---|
-| open_deep_research-163 | pending labels | pending labels | pending labels | pending labels |
+| gemini-fullstack-35 | labelled, run not recorded | labelled, run not recorded | labelled, run not recorded | labelled, run not recorded |
+| gemini-fullstack-90 | labelled, run not recorded | labelled, run not recorded | labelled, run not recorded | labelled, run not recorded |
+| local-deep-researcher-81 | labelled, run not recorded | labelled, run not recorded | labelled, run not recorded | labelled, run not recorded |
+| open_deep_research-163 | 0.00 (0 of 0) | 0.00 (0 of 6; 0.00–0.39) | 0.00 (0 of 0) | 0.00 (0 of 1; 0.00–0.79) |
+| **scored total (n=1)** | 0.00 (0 of 0) | 0.00 (0 of 6; 0.00–0.39) | 0.00 (0 of 0) | 0.00 (0 of 1; 0.00–0.79) |
 
-TODO(T171): 2-3 more hand-labelled real PRs — blind packs checked in under
-[benchmark/label-packs/](benchmark/label-packs/) (gemini #90/#35, local-deep-researcher #81);
-fill `root` / `propagated` / `unaffected` there, then promote to yaml rows.
+### Offline T162 score (#163)
 
-| | |
-|---|---|
-| Date | 2026-11-05 |
-| lgcov commit | `8d9fd8b` |
-| PR | [langchain-ai/open_deep_research#163](https://github.com/langchain-ai/open_deep_research/pull/163), `f95d200` to `6532a41` |
-| Labels | [open_deep_research-163.yaml](benchmark/open_deep_research-163.yaml), reviewed by a human; its EU AI Act question only |
-| Models | `gpt-4.1`; `gpt-4.1-mini` for summaries (pinned on both sides) and for compression on base (its default) |
-| Settings | Clarification off, 1 research unit, 2 researcher iterations, 3 tool calls per researcher, to cap the cost |
-| Versions | langgraph 1.2.16 and langchain-core 1.6.13, not the langgraph 0.6.2 the PR's lock pins |
-| Validity | Checked before scoring: no tool or report errors in either side's saved run, and research notes and a final report on both |
+Scored from saved runs with T162 fingerprint+probe labels (`lgcov bench docs/benchmark --only open_deep_research-163 --from-runs tests/fixtures/bench_runs`). Wilson 95% CIs are on the count in each cell (`tp of tp+fp` for precision, `tp of tp+fn` for recall). Totals include only scored rows (n=1). The first-drift KPI table below is the earlier live pilot; it is not this fill.
+
+**Misses on #163** (panel label vs lgcov verdict):
+
+| node | panel | lgcov |
+|---|---|---|
+| `write_research_brief` | root | inconclusive (`not probed: scored from saved runs`) |
+| `research_supervisor.supervisor` | root | not labelled (inner subgraph node; not in these saved runs) |
+| `research_supervisor.supervisor_tools` | root | not labelled (inner subgraph node; not in these saved runs) |
+| `research_supervisor.supervisor_tools.researcher` | root | not labelled (inner subgraph node; not in these saved runs) |
+| `research_supervisor.supervisor_tools.researcher_tools` | root | not labelled (inner subgraph node; not in these saved runs) |
+| `research_supervisor.supervisor_tools.compress_research` | root | not labelled (inner subgraph node; not in these saved runs) |
+| `final_report_generation` | propagated | inconclusive (`not probed: scored from saved runs`) |
+
+lgcov also called `research_supervisor` inconclusive (`no fingerprint: a subgraph or the like (T193)`); that name is not a panel label.
+
+**Verdict (#163 vs 80% kill line).** Offline T162 scores name no root (precision 0 of 0, recall 0 of 6, Wilson 95% on recall 0.00–0.39). That misses the 80% root-precision kill line; there is no precision lower bound to compare because lgcov named none. The misses share one cause: these saved runs cannot probe live model nodes and do not record inner subgraph units, so every labelled root is either unprobed or invisible.
+
+There is no `lgcov bench --dry`. Closest offline check per unrecorded row: `lgcov bench docs/benchmark --only <row>` (lists `labels reviewed, not run`; no agent, $0).
+
+**Recording plan (90 / 35 / 81) — no API calls this week.** Cap: $5/week already partly used; do not spend. Estimates are from each repo's default config, not a live quote.
+
+| PR | model / provider | Ollama at $0? | Est. $ base+head |
+|---|---|---|---|
+| gemini-fullstack-90 | Google Gemini: `gemini-2.0-flash` (query + Google Search grounding), `gemini-2.5-flash-preview-04-17` (reflection), `gemini-2.5-pro-preview-05-06` (answer). Needs `GEMINI_API_KEY`. | no | ~$0.80–$2.00 (token + Search grounding; 3 initial queries, max 2 research loops, both sides) |
+| gemini-fullstack-35 | Same Gemini defaults and Search grounding as #90. | no | ~$0.80–$2.00 (same graph shape) |
+| local-deep-researcher-81 | Default `llm_provider: ollama`, `local_llm: llama3.2`, `search_api: duckduckgo`. LM Studio optional. | **yes**, if Ollama is local with `llama3.2` pulled and DuckDuckGo is left as search | **$0** LLM; $0 search on default DuckDuckGo. Tavily/Perplexity would add paid search. |
 
 ### Benchmark KPIs
 
@@ -388,7 +409,7 @@ Scored from the pilot's saved runs with `lgcov bench docs/benchmark --only open_
 - **Five of the six roots can't be reached by any rule yet.** They're inside the `research_supervisor` subgraph. These saved runs have no units, so inner nodes aren't in the cassette; a schema-2 recording would hold them.
 - **`write_research_brief` is a model node.** After masking, it gets the same input on both sides and drifts, but that drift is one live sample. A probe would need a live call, so from saved runs it stays inconclusive; `--noise-repeats` hasn't been run on this agent.
 - **`final_report_generation` is now inconclusive, not propagated.** Its code changed and its input changed, and without a probe on base's input lgcov can't say which one made it drift.
-- **A node function's docstring, comments and formatting no longer count as a change (T212).** A docstring something could read still does: see [which nodes replay re-runs](../README.md#which-nodes-replay-re-runs) for the cases. Checked offline, imports only, on this PR and three labelled PRs that aren't rows here yet:
+- **A node function's docstring, comments and formatting no longer count as a change (T212).** A docstring something could read still does: see [which nodes replay re-runs](../README.md#which-nodes-replay-re-runs) for the cases. Checked offline, imports only, on this PR and the three T171 packs now yaml rows (runs not recorded):
 
   | PR | Function nodes | Changed, raw lines | Changed, syntax tree | Changed, with the docstring rule |
   |---|---|---|---|---|
