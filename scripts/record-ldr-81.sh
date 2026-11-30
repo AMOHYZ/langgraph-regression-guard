@@ -15,6 +15,10 @@
 #   exports LGCOV_OLLAMA_SEED=0; lgcov.bench_side wraps ChatOllama to pass seed=0.
 #   SEARCH_API stays duckduckgo. Do not set Tavily/Perplexity/OpenAI/Gemini keys.
 #
+# After clone, this script installs that repo into the same uv env as `lgcov bench`
+# so head-side Ollama client imports succeed. First install is a few extra minutes;
+# later runs reuse the clone and the env.
+#
 # Usage (from the langgraph-regression-guard checkout):
 #   bash scripts/record-ldr-81.sh
 set -euo pipefail
@@ -64,6 +68,12 @@ fi
 git -C "$CLONE" fetch origin --quiet
 git -C "$CLONE" cat-file -t 24db21faae75ccceb18b5a048e0416e2da45ab47 >/dev/null
 git -C "$CLONE" cat-file -t 6ca0d4625ef7144513845928d7f32ed0ff56ada1 >/dev/null
+
+echo "Install local-deep-researcher into the uv env used by lgcov bench..." >&2
+uv pip install -e "$CLONE" \
+  || die "stop: could not install $CLONE into the uv env (need langchain-ollama)."
+uv run python -c 'import langchain_ollama; from ollama_deep_researcher.graph import graph' \
+  || die "stop: cannot import langchain_ollama / ollama_deep_researcher.graph in the uv env used by lgcov bench. Install the cloned repo (uv pip install -e docs/benchmark/repos/local-deep-researcher) and retry."
 
 export LLM_PROVIDER=ollama
 export LOCAL_LLM=llama3.2

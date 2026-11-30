@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **T101-B #81 record path.** Bench-only DuckDuckGo fixture for `local-deep-researcher-81` (first query live, later runs replay; head misses counted). Mac script: `scripts/record-ldr-81.sh`. #81 metrics not filled yet.
+- **T101-B #81 record path.** Bench-only DuckDuckGo fixture for `local-deep-researcher-81` (first query live, later runs replay; head misses counted). Mac script: `scripts/record-ldr-81.sh` installs the cloned agent's deps into the uv env and imports `langchain_ollama` before A/A. #81 metrics not filled yet.
 - **T101-B real-PR precision.** `--fill-real-prs` scores `labels_reviewed` rows that have `expected.root`; empty-expected stays pending labels. #163 filled from saved runs; three T171 packs are labelled, run not recorded.
 - **T171 packs.** Three real-PR label packs now carry `label_source: agent-panel-3` with three votes and a 2-of-3 majority per worksheet node.
 - **Action pin.** Workflow examples use `@v0.7.0` (README one-job / nightly / two-job, `docs/verdict-actions.md`, `examples/demo_agent/.github/workflows/lgcov.yml`).

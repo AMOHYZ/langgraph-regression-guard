@@ -112,3 +112,17 @@ def test_install_patches_duckduckgo_search_on_the_agent_modules(tmp_path: Path) 
 def test_pin_search_refuses_a_non_ldr81_name(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="local-deep-researcher-81"):
         pin_search("open_deep_research-163", tmp_path / "x.json")
+
+
+def test_record_ldr_81_script_installs_clone_deps_and_imports_before_aa() -> None:
+    text = (Path(__file__).resolve().parents[1] / "scripts" / "record-ldr-81.sh").read_text(
+        encoding="utf-8"
+    )
+    install = text.find('uv pip install -e "$CLONE"')
+    check = text.find(
+        "uv run python -c 'import langchain_ollama; from ollama_deep_researcher.graph import graph'"
+    )
+    aa = text.find("A/A:")
+    assert install != -1
+    assert check != -1
+    assert 0 <= install < check < aa
