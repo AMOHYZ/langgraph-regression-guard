@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from statistics import fmean
 from typing import Literal
@@ -239,6 +239,9 @@ ROUTING = "routing change at {}"  # T175: why a node whose own output didn't dri
 # in a long report sits inside the spread, and the KPI judge decides that, not this check.
 NO_DRIFT_ABOVE_NOISE = "no drift detected above noise (K={})"
 DRIFT_ABOVE_NOISE = "drift above noise (K={})"
+# T211 live probe: `lgcov bench --live-probe`, off by default. Re-runs only inconclusive nodes
+# on recorded inputs, N=5, temperature 0 + fixed seed (Ollama $0 on #81).
+LIVE_PROBE_N = 5
 Distance = Callable[[object, object], float]
 
 
@@ -288,6 +291,63 @@ def drift_exceeds_noise(
 ) -> bool:
     """T162, T211: do head's samples of a node differ from base's by more than its own noise?"""
     return noise_check(base, head, distance).drifted
+
+
+LiveProbeLabel = Literal["root", "propagated", "inconclusive"]
+
+
+def live_probe_verdict(check: NoiseCheck) -> LiveProbeLabel:
+    """T211 live probe (`--live-probe`, off by default; N=LIVE_PROBE_N; recorded inputs only).
+
+    - root if probe output differs from base beyond the A/A noise floor on the same inputs
+    - propagated if probe on head-inputs matches base behaviour
+    - still inconclusive if probe noise ≥ the drift
+
+    `check` is `noise_check` of one inconclusive node re-run on recorded inputs: `k` is N,
+    `spread` is the A/A noise floor, `min_head_to_base` is drift. Matching base behaviour is
+    distance 0 on those inputs (the recorded inputs when both sides used them; otherwise the
+    base-input probe, which is what T162 uses for propagated).
+    """
+    if check.min_head_to_base > check.spread:
+        return "root"
+    if check.min_head_to_base == 0.0:
+        return "propagated"
+    return "inconclusive"
+
+
+def apply_live_probe(row: Result, checks: Mapping[str, NoiseCheck]) -> Result:
+    """Relabel only nodes that were inconclusive. Prints N, noise floor, and drift per node
+    via `live_probe` on the row. Decision rule: see `live_probe_verdict`."""
+    unsure = dict(row.inconclusive)
+    root = set(row.found_root)
+    propagated = set(row.found_propagated)
+    used: dict[str, NoiseCheck] = {}
+    for node, check in sorted(checks.items()):
+        if node not in unsure:
+            continue
+        used[node] = check
+        why = (
+            f"{check.verdict}: N={check.k}, noise floor {check.spread:.3f}, "
+            f"drift {check.min_head_to_base:.3f}"
+        )
+        del unsure[node]
+        verdict = live_probe_verdict(check)
+        if verdict == "root":
+            root.add(node)
+        elif verdict == "propagated":
+            propagated.add(node)
+        else:
+            unsure[node] = why
+    found_root, found_prop = tuple(sorted(root)), tuple(sorted(propagated))
+    return replace(
+        row,
+        found_root=found_root,
+        found_propagated=found_prop,
+        root=score(found_root, row.expected_root),
+        propagated=score(found_prop, row.expected_propagated),
+        inconclusive=tuple(sorted(unsure.items())),
+        live_probe=tuple(sorted(used.items())),
+    )
 
 
 @dataclass(frozen=True)
@@ -509,6 +569,7 @@ class Result:
     first_drift: tuple[str, ...] = ()  # T162: the first node to drift in some run
     inconclusive: tuple[tuple[str, str], ...] = ()  # T162: (node, why), sorted
     noise: tuple[tuple[str, NoiseCheck], ...] = ()  # T211: each repeated node's evidence, sorted
+    live_probe: tuple[tuple[str, NoiseCheck], ...] = ()  # T211: inconclusive-only live probe
     search_misses: tuple[str, ...] = ()  # T101-B: DuckDuckGo queries recorded live on #81
 
     @property
@@ -645,6 +706,14 @@ def render_markdown(results: Sequence[Result], command: str, date: str, source: 
             for r in results
             for n, c in r.noise
         ]
+    if any(r.live_probe for r in results):
+        lines += ["", "## Live probe", ""]
+        lines += [
+            f"- `{r.name}`: `{n}`: N={c.k}, noise floor {c.spread:.3f}, drift "
+            f"{c.min_head_to_base:.3f}"
+            for r in results
+            for n, c in r.live_probe
+        ]
     if any(r.search_misses for r in results):
         lines += ["", "## Search misses", ""]
         for r in results:
@@ -689,6 +758,7 @@ def results_json(results: Sequence[Result]) -> str:
                 "first_drift": list(r.first_drift),
                 "inconclusive": dict(r.inconclusive),
                 "noise": {n: {**asdict(c), "verdict": c.verdict} for n, c in r.noise},
+                "live_probe": {n: {**asdict(c), "verdict": c.verdict} for n, c in r.live_probe},
                 "search_misses": list(r.search_misses),
             }
             for r in results

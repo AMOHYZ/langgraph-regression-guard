@@ -210,7 +210,11 @@ layout. `--keep-runs DIR` saves each side's runs as they finish, so a crash can'
 recording. `--live` runs every head node instead of serving the unchanged ones, so a row
 with base as head measures a live model's own variation. `--noise-repeats K` runs a changed
 model node K more times on each side and names it root only above base's own spread; below
-it the node reads `no drift detected above noise (K=n)`, which doesn't clear it. For now its rows are
+it the node reads `no drift detected above noise (K=n)`, which doesn't clear it. `--live-probe`
+(off by default) re-runs only inconclusive nodes on recorded inputs, N=5, temperature 0 +
+fixed seed: root if probe output differs from base beyond the A/A noise floor on the same
+inputs; propagated if probe on head-inputs matches base behaviour; still inconclusive if
+probe noise ≥ the drift. For now its rows are
 three demo fixtures in `tests/fixtures/bench/`; a pilot on one real PR has its own section
 in [docs/benchmark.md](docs/benchmark.md#real-prs). A miss on a
 hard case (Send fan-out, loop) is listed as a known gap, never hidden. The demo

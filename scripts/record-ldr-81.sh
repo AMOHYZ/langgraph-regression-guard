@@ -21,6 +21,11 @@
 # uses `--no-sync` so lockfile sync cannot uninstall langchain-ollama. First
 # install is a few extra minutes; later runs reuse the clone and the env.
 #
+# T211: the keep-runs record uses --live-probe (off unless this script passes it): re-run
+# only inconclusive nodes on recorded inputs, N=5, temperature 0 + LGCOV_OLLAMA_SEED=0.
+# After metrics need this Mac RUN_DIR; do not invent them. One-liner:
+#   bash scripts/record-ldr-81.sh
+#
 # Usage (from the langgraph-regression-guard checkout):
 #   bash scripts/record-ldr-81.sh
 set -euo pipefail
@@ -150,11 +155,21 @@ roots = list(row.get("found_root") or [])
 if roots:
     print("A/A named a root (fail): " + ", ".join(roots), file=sys.stderr)
     sys.exit(1)
+inc = dict(row.get("inconclusive") or {})
+if "web_research" in inc:
+    print(
+        "REPORT: web_research live-search drift did not vanish with the DDGS stub (#280): "
+        + str(inc["web_research"]),
+        file=sys.stderr,
+    )
+else:
+    print("A/A: web_research not inconclusive (stub held or node did not drift)", file=sys.stderr)
 print("A/A pass: lgcov named no root", file=sys.stderr)
 PY
 
-echo "Record base+head with --keep-runs (status cleared; expected.root/propagated kept)" >&2
+echo "Record base+head with --keep-runs --live-probe (status cleared; expected.root/propagated kept)" >&2
 uv run --no-sync lgcov bench "$WORKDIR" --only local-deep-researcher-81 \
+  --live-probe \
   --keep-runs "$RUN_KEEP" \
   --out "$WORKDIR/record.md" --json "$WORKDIR/record.json"
 

@@ -20,4 +20,6 @@ notes: >-
   generate_query is unaffected; route_research is a router, off the worksheet.
   Live keep-runs 2026-11-30: found root finalize_summary; inconclusive
   summarize_sources / reflect_on_summary (needs live probe T211) and web_research
-  (unexplained drift). Search stub missed (live DDGS). Hashed RUN_DIR copies pending.
+  (unexplained drift). Before T211: root P 1.00 (1/1), R 0.33 (1/3). After: TODO until
+  Mac `bash scripts/record-ldr-81.sh` (now passes --live-probe). Search stub wraps DDGS
+  (#280); fail closed unless LGCOV_SEARCH_RECORD=1. Hashed RUN_DIR copies pending.

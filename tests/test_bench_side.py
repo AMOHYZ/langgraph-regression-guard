@@ -869,6 +869,99 @@ def test_a_changed_model_node_inside_base_s_spread_is_inconclusive_never_cleared
     assert found["inconclusive"] == {"a": "no drift detected above noise (K=3)"}
 
 
+def test_without_live_probe_inconclusive_model_nodes_are_not_repeated(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LGCOV_TEST_CALLS", str(tmp_path / "calls"))
+    for side, (version, answer) in (("base", ("1", SHIPS)), ("head", ("2", REFUNDS))):
+        text = REPEATED.replace("VERSION", version).replace("ANSWER", answer)
+        (tmp_path / f"{side}.py").write_text(text, encoding="utf-8")
+    row = "graph: graph.py:graph\nbase_patch: base.py\nhead_patch: head.py\ncases:\n  - {q: hi}\n"
+    (tmp_path / "row.yaml").write_text(
+        row + "expected: {root: [a], propagated: []}\n", encoding="utf-8"
+    )
+    out = ["--out", str(tmp_path / "b.md"), "--json", str(tmp_path / "r.json")]
+    assert main(["bench", str(tmp_path), *out]) == 0
+    assert (tmp_path / "calls").read_text(encoding="utf-8") == "2"  # record + replay only
+    [found] = json.loads((tmp_path / "r.json").read_text(encoding="utf-8"))["benchmarks"]
+    assert found["found_root"] == []
+    assert found["inconclusive"] == {"a": NEEDS_LIVE}
+
+
+@pytest.mark.slow
+def test_live_probe_on_synthetic_known_root_names_it_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Known root `a` (not #81): head's answers sit outside base's A/A floor on recorded inputs.
+    monkeypatch.setenv("LGCOV_TEST_CALLS", str(tmp_path / "calls"))
+    for side, (version, answer) in (("base", ("1", SHIPS)), ("head", ("2", REFUNDS))):
+        text = REPEATED.replace("VERSION", version).replace("ANSWER", answer)
+        (tmp_path / f"{side}.py").write_text(text, encoding="utf-8")
+    row = "graph: graph.py:graph\nbase_patch: base.py\nhead_patch: head.py\ncases:\n  - {q: hi}\n"
+    (tmp_path / "row.yaml").write_text(
+        row + "expected: {root: [a], propagated: []}\n", encoding="utf-8"
+    )
+    out = ["--out", str(tmp_path / "b.md"), "--json", str(tmp_path / "r.json")]
+    assert main(["bench", str(tmp_path), "--live-probe", *out]) == 0
+    [found] = json.loads((tmp_path / "r.json").read_text(encoding="utf-8"))["benchmarks"]
+    assert found["found_root"] == ["a"]
+    assert found["inconclusive"] == {}
+    check = found["live_probe"]["a"]
+    assert check["k"] == 5
+    assert check["min_head_to_base"] > check["spread"]
+    md = (tmp_path / "b.md").read_text(encoding="utf-8")
+    assert "N=5" in md and "noise floor" in md and "drift" in md
+    assert int((tmp_path / "calls").read_text(encoding="utf-8")) == 12  # 2 + 5 base + 5 head
+
+
+def test_live_probe_repeats_only_inconclusive_nodes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = runs_to_json(
+        [
+            Cassette(
+                {"question": "x"},
+                [
+                    Step("done", "v1", {"question": "x"}, "d1"),
+                    Step("think", "t1", {"question": "x"}, "t1"),
+                ],
+            )
+        ]
+    )
+    repeated: list[list[str]] = []
+
+    def side(_b: Benchmark, name: str, _root: Path, mode: str, *args: str) -> None:
+        if mode == "check":
+            return
+        saved = Path(args[2] if mode == "record" else args[1])
+        if mode == "record":
+            saved.parent.mkdir(parents=True, exist_ok=True)
+            saved.write_text(base, encoding="utf-8")
+        elif mode == "replay":
+            fresh = [
+                Cassette(
+                    {"question": "x"},
+                    [
+                        Step("done", "v2", {"question": "x"}, "d2"),
+                        Step("think", "t2", {"question": "x"}, "t2"),
+                    ],
+                )
+            ]
+            Path(args[2]).write_text('[["done", "think"]]', encoding="utf-8")
+            Path(args[3]).write_text(runs_to_json(fresh), encoding="utf-8")
+            Path(args[4]).write_text(
+                json.dumps({"done": [True, ""], "think": [None, NEEDS_LIVE]}), encoding="utf-8"
+            )
+        else:
+            repeated.append(json.loads(Path(args[2]).read_text(encoding="utf-8")))
+            Path(args[3]).write_text("[]", encoding="utf-8")
+
+    monkeypatch.setattr("lgcov.cli._run_side", side)
+    out = ["--out", str(tmp_path / "b.md"), "--json", str(tmp_path / "r.json")]
+    assert main(["bench", str(LINEAR.parent), "--only", "linear", "--live-probe", *out]) == 0
+    assert repeated and all(nodes == ["think"] for nodes in repeated)
+
+
 def test_without_noise_repeats_nothing_is_repeated(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

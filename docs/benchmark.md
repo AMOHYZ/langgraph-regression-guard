@@ -364,6 +364,17 @@ Hit (not a miss): `finalize_summary` panel root, lgcov root. Unaffected: `genera
 
 **Verdict (#81 vs 80% kill line).** Root precision 1 of 1 (Wilson 95% 0.21–1.00) sits on the 80% kill line only as a point estimate; the interval is 0.21–1.00. Root recall 1 of 3 (0.06–0.79). Propagated named none (0 of 0 precision; recall 0 of 1, 0.00–0.79).
 
+### T211 live probe re-score (#81)
+
+`--live-probe` is off by default. It re-runs only inconclusive nodes on recorded inputs (N=5, temperature 0 + `LGCOV_OLLAMA_SEED=0`). Decision: root if probe output differs from base beyond the A/A noise floor on the same inputs; propagated if probe on head-inputs matches base behaviour; still inconclusive if probe noise ≥ the drift.
+
+| | root precision | root recall |
+|---|---|---|
+| **Before** (live keep-runs table, no live probe) | 1.00 (1/1) | 0.33 (1/3) |
+| **After** | TODO — needs Mac Ollama. Run `bash scripts/record-ldr-81.sh`, paste `RUN_DIR`. Do not invent. |
+
+This VM has no Ollama; after-metrics are not filled here. `web_research` live-search drift should vanish with the DDGS stub (#280). If A/A still names it inconclusive (or root), that is a stub miss — report it, do not paper over. Search misses fail closed unless `LGCOV_SEARCH_RECORD=1` (only the first base record).
+
 ### Offline T162 score (#163)
 
 **Abstained** (precision undefined, recall 0/6), not failed. Scored from saved runs with T162 fingerprint+probe labels (`lgcov bench docs/benchmark --only open_deep_research-163 --from-runs tests/fixtures/bench_runs`). Wilson 95% CIs are on the count in each cell (`tp of tp+fp` for precision, `tp of tp+fn` for recall). Totals above include only the scored live row (#81, n=1). The first-drift KPI table below is the earlier live pilot; it is not this fill.
