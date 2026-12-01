@@ -3379,7 +3379,14 @@ def test_cli_bench_from_runs_a_missing_run_is_an_error_row(tmp_path: Path) -> No
 
 
 @pytest.mark.parametrize(
-    "other", [["--live"], ["--keep-runs", "kept"], ["--synthetic"], ["--noise-repeats", "3"]]
+    "other",
+    [
+        ["--live"],
+        ["--keep-runs", "kept"],
+        ["--synthetic"],
+        ["--noise-repeats", "3"],
+        ["--live-probe"],
+    ],
 )
 def test_cli_bench_from_runs_refuses_what_would_run_the_agent(
     tmp_path: Path, other: list[str], capsys: pytest.CaptureFixture[str]

@@ -10,6 +10,7 @@ import yaml
 
 from lgcov.attribution import (
     GRAPH_NOT_GIVEN,
+    LIVE_PROBE_N,
     NEEDS_LIVE,
     NO_DRIFT_ABOVE_NOISE,
     NO_FINGERPRINT,
@@ -21,11 +22,13 @@ from lgcov.attribution import (
     Probe,
     Result,
     Score,
+    apply_live_probe,
     classify,
     demote_merged_readers,
     drift_exceeds_noise,
     explain_runs,
     firsts_without_stream_order,
+    live_probe_verdict,
     macro,
     micro,
     noise_check,
@@ -413,6 +416,87 @@ def test_a_changed_router_is_not_root_of_drift_that_came_before_it() -> None:
     routers = ({"respond": "r1"}, {"respond": "r2"})
     out = explain_runs(UNEXPLAINED_RUN, ["lookup"], [["lookup"]], routers, RAN)
     assert (out.root, out.inconclusive) == ((), {"lookup": UNEXPLAINED})
+
+
+# T211 live probe: write the decision rule in comments and tests before any live #81 run.
+# --live-probe is off by default; N=5; re-run only inconclusive nodes on recorded inputs.
+def test_live_probe_decision_rule_is_written_before_any_live_run() -> None:
+    doc = live_probe_verdict.__doc__ or ""
+    assert LIVE_PROBE_N == 5
+    root_rule = (
+        "root if probe output differs from base beyond the A/A noise floor on the same inputs"
+    )
+    assert root_rule in doc
+    assert "propagated if probe on head-inputs matches base behaviour" in doc
+    assert "still inconclusive if probe noise ≥ the drift" in doc
+
+
+def test_live_probe_names_root_when_drift_exceeds_the_aa_noise_floor() -> None:
+    # Synthetic known root (not #81): same recorded inputs, head further than base's A/A spread.
+    check = NoiseCheck(k=5, spread=0.1, min_head_to_base=0.4)
+    assert live_probe_verdict(check) == "root"
+    row = replace(
+        _result("synth-root", set(), {"think"}),
+        found_propagated=(),
+        expected_propagated=(),
+        propagated=score(set(), set()),
+        inconclusive=(("think", NEEDS_LIVE),),
+    )
+    out = apply_live_probe(row, {"think": check})
+    assert out.found_root == ("think",)
+    assert out.inconclusive == ()
+    assert out.live_probe == (("think", check),)
+
+
+def test_live_probe_names_propagated_when_probe_on_head_inputs_matches_base() -> None:
+    check = NoiseCheck(k=5, spread=0.2, min_head_to_base=0.0)
+    assert live_probe_verdict(check) == "propagated"
+    row = replace(
+        _result("synth-prop", set(), set()),
+        found_propagated=(),
+        expected_propagated=("web",),
+        propagated=score(set(), {"web"}),
+        inconclusive=(("web", UNEXPLAINED),),
+    )
+    out = apply_live_probe(row, {"web": check})
+    assert out.found_root == ()
+    assert out.found_propagated == ("web",)
+    assert out.inconclusive == ()
+
+
+def test_live_probe_stays_inconclusive_when_probe_noise_covers_the_drift() -> None:
+    check = NoiseCheck(k=5, spread=0.3, min_head_to_base=0.2)
+    assert live_probe_verdict(check) == "inconclusive"
+    assert check.min_head_to_base <= check.spread
+    row = replace(_result("synth-noise", set(), {"think"}), inconclusive=(("think", NEEDS_LIVE),))
+    out = apply_live_probe(row, {"think": check})
+    assert out.found_root == ()
+    assert "think" in dict(out.inconclusive)
+    why = dict(out.inconclusive)["think"]
+    assert "N=5" in why and "noise floor" in why and "drift" in why
+
+
+def test_live_probe_does_not_relabel_a_node_that_was_already_root() -> None:
+    check = NoiseCheck(k=5, spread=0.0, min_head_to_base=0.0)
+    row = replace(_result("keep-root", {"done"}, {"done"}), inconclusive=(("think", NEEDS_LIVE),))
+    out = apply_live_probe(row, {"done": check, "think": NoiseCheck(5, 0.0, 0.9)})
+    assert "done" in out.found_root
+    assert "think" in out.found_root
+
+
+def test_live_probe_prints_n_noise_floor_and_drift_per_node() -> None:
+    check = NoiseCheck(k=5, spread=0.25, min_head_to_base=0.8)
+    row = replace(
+        _result("synth-root", {"think"}, {"think"}),
+        live_probe=(("think", check),),
+    )
+    md = render_markdown([row], "lgcov bench --live-probe", "2026-12-01")
+    assert "## Live probe" in md
+    assert "`think`: N=5, noise floor 0.250, drift 0.800" in md
+    [saved] = json.loads(results_json([row]))["benchmarks"]
+    assert saved["live_probe"]["think"]["k"] == 5
+    assert saved["live_probe"]["think"]["spread"] == 0.25
+    assert saved["live_probe"]["think"]["min_head_to_base"] == 0.8
 
 
 def test_a_noise_check_s_evidence_is_in_the_results_json_and_the_report() -> None:

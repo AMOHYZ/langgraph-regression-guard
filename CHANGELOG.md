@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **T211 live probe.** `lgcov bench --live-probe` (off by default) re-runs only inconclusive nodes on recorded inputs, N=5, temperature 0 + fixed seed (Ollama $0). Decision: **root** if probe output differs from base beyond the A/A noise floor on the same inputs; **propagated** if probe on head-inputs matches base behaviour; **still inconclusive** if probe noise ≥ the drift. Prints N, noise floor, and drift per node. #81 before (live table, no live probe): root P 1.00 (1/1), R 0.33 (1/3). After: TODO until Mac Ollama `RUN_DIR` from `bash scripts/record-ldr-81.sh`.
 - **Hashed #81 keep-runs.** `tests/fixtures/bench_runs/local-deep-researcher-81/` is the Mac pair with input/output/goto hashed as T162, so `--from-runs` scores it with no model text and no live call.
 - **#81 search stub wraps `DDGS()`.** Fail closed unless `LGCOV_SEARCH_RECORD=1`; a fixture miss raises INVALID with the query (no live DuckDuckGo). The stub is installed on `duckduckgo_search.DDGS` / `ddgs.DDGS` before the graph loads.
 - **Parallel sibling reducers.** Two nodes in one superstep that append to the same reducer key: root is fingerprint change plus own-output drift (T162 Rule A), never stream/`_run_root` order; a node that only reads the merged key is propagated. LangGraph `updates` already separates per-node outputs, so an inseparable merged-value `unsupported` path was not added.

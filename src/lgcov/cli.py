@@ -37,6 +37,7 @@ from lgcov.adoption import (
 )
 from lgcov.attribution import (
     LABELS_REVIEWED,
+    LIVE_PROBE_N,
     NEEDS_LIVE,
     PENDING_REVIEW,
     ROUTING,
@@ -46,6 +47,7 @@ from lgcov.attribution import (
     Probe,
     Result,
     Score,
+    apply_live_probe,
     classify,
     demote_merged_readers,
     explain_runs,
@@ -3911,7 +3913,11 @@ def _repeats(
 
 
 def _bench_one(
-    b: Benchmark, keep: Path | None = None, live: bool = False, repeats: int = 0
+    b: Benchmark,
+    keep: Path | None = None,
+    live: bool = False,
+    repeats: int = 0,
+    live_probe: bool = False,
 ) -> Result:
     """Record the cases on base, replay head (unchanged nodes served, as `lgcov ci` does),
     and score lgcov's root / propagated labels. A benchmark that can't run says why.
@@ -3926,6 +3932,12 @@ def _bench_one(
     T211: with `repeats`, a changed node that needs a live probe, and under `live` each run's
     first drifted node, runs that many more times on each side: 2 x `repeats` calls per input.
 
+    T211: with `live_probe` (`--live-probe`, off by default), after labels, only inconclusive
+    nodes re-run on recorded inputs, N=LIVE_PROBE_N, temperature 0 + fixed seed. Decision:
+    root if probe output differs from base beyond the A/A noise floor on the same inputs;
+    propagated if probe on head-inputs matches base behaviour; still inconclusive if probe
+    noise ≥ the drift.
+
     T242: each side saves the node names of the graph it ran, base's as it records and head's as
     it replays, so a node only one side ran is labelled by the other side's graph. T238: base's
     names and runs are read before head's code runs again, and written back once it has, so
@@ -3935,6 +3947,7 @@ def _bench_one(
     base_files: dict[Path, str | None] = {}  # T242: base's, as base's own process wrote them
     misses: tuple[str, ...] = ()
     pinned_keys: dict[str, str | None] = {}
+    row: Result | None = None
     try:
         with tempfile.TemporaryDirectory() as tmp:
             try:
@@ -3976,6 +3989,14 @@ def _bench_one(
                 if repeats and repeat:
                     sides = {"base": (base_root, base_target), "head": (head_root, head_target)}
                     noise = _repeats(b, Path(tmp), sides, saved, repeat, repeats, runs)
+                row = _labelled(
+                    b, (runs, heads), drifts, probes, perf_counter() - start, noise, graphs
+                )
+                unsure = {n for n, _ in row.inconclusive}
+                if live_probe and unsure:
+                    sides = {"base": (base_root, base_target), "head": (head_root, head_target)}
+                    probed_live = _repeats(b, Path(tmp), sides, saved, unsure, LIVE_PROBE_N, runs)
+                    row = apply_live_probe(row, probed_live)
                 misses = read_misses(misses_file)
             finally:
                 for key, previous in pinned_keys.items():
@@ -3995,10 +4016,9 @@ def _bench_one(
         failed = getattr(exc, "stderr", "") or str(exc)
         error = f"{type(exc).__name__}: {str(failed).strip()[:200]}"
         return _error_row(b, error, perf_counter() - start)
-    return replace(
-        _labelled(b, (runs, heads), drifts, probes, perf_counter() - start, noise, graphs),
-        search_misses=misses,
-    )
+    if row is None:
+        return _error_row(b, "bench produced no row", perf_counter() - start)
+    return replace(row, search_misses=misses)
 
 
 def _bench_saved(b: Benchmark, folder: Path) -> Result:
@@ -4361,6 +4381,14 @@ def _bench_cmd(argv: list[str]) -> int:
         "more times on each side, and name drift only above base's own spread (2K calls per input)",
     )
     ap.add_argument(
+        "--live-probe",
+        action="store_true",
+        help="T211: off by default. After labels, re-run only inconclusive nodes on recorded "
+        f"inputs, N={LIVE_PROBE_N}, temperature 0 + fixed seed. Root if probe output differs "
+        "from base beyond the A/A noise floor on the same inputs; propagated if probe on "
+        "head-inputs matches base behaviour; still inconclusive if probe noise ≥ the drift",
+    )
+    ap.add_argument(
         "--fill-real-prs",
         action="store_true",
         help="T101-B: offline — fill ### Metrics from results (offline) under ## Real PRs in "
@@ -4369,10 +4397,17 @@ def _bench_cmd(argv: list[str]) -> int:
     )
     args = ap.parse_args(argv)
     if args.fill_real_prs:
-        if args.synthetic or args.keep_runs or args.live or args.from_runs or args.noise_repeats:
+        if (
+            args.synthetic
+            or args.keep_runs
+            or args.live
+            or args.from_runs
+            or args.noise_repeats
+            or args.live_probe
+        ):
             print(
                 "lgcov bench: --fill-real-prs is offline only: no --synthetic, --keep-runs, "
-                "--live, --from-runs or --noise-repeats",
+                "--live, --from-runs, --noise-repeats or --live-probe",
                 file=sys.stderr,
             )
             return EXIT_ERROR
@@ -4382,10 +4417,12 @@ def _bench_cmd(argv: list[str]) -> int:
             Path(args.dir or "docs/benchmark"),
             only=tuple(args.only),
         )
-    if args.from_runs and (args.synthetic or args.keep_runs or args.live or args.noise_repeats):
+    if args.from_runs and (
+        args.synthetic or args.keep_runs or args.live or args.noise_repeats or args.live_probe
+    ):
         print(
-            "lgcov bench: --from-runs runs nothing: no --synthetic, --keep-runs, --live or "
-            "--noise-repeats",
+            "lgcov bench: --from-runs runs nothing: no --synthetic, --keep-runs, --live, "
+            "--noise-repeats or --live-probe",
             file=sys.stderr,
         )
         return EXIT_ERROR
@@ -4393,7 +4430,14 @@ def _bench_cmd(argv: list[str]) -> int:
         print("lgcov bench: --held-out needs --synthetic", file=sys.stderr)
         return EXIT_ERROR
     if args.synthetic:
-        if args.dir or args.only or args.keep_runs or args.live or args.noise_repeats:
+        if (
+            args.dir
+            or args.only
+            or args.keep_runs
+            or args.live
+            or args.noise_repeats
+            or args.live_probe
+        ):
             print(
                 "lgcov bench: --synthetic takes only --out, --json and --held-out",
                 file=sys.stderr,
@@ -4438,7 +4482,9 @@ def _bench_cmd(argv: list[str]) -> int:
                 results.append(_bench_saved(b, Path(args.from_runs)))
             else:
                 one = pending_result(b) if b.status else None
-                results.append(one or _bench_one(b, keep, args.live, args.noise_repeats))
+                results.append(
+                    one or _bench_one(b, keep, args.live, args.noise_repeats, args.live_probe)
+                )
         except _CantImport as exc:
             print(f"lgcov bench: {b.name}: {exc}", file=sys.stderr)
             results.append(_error_row(b, str(exc)[:200], 0.0))
