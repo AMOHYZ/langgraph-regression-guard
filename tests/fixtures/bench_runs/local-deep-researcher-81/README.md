@@ -1,9 +1,14 @@
-# local-deep-researcher-81 keep-runs (not copied yet)
+# local-deep-researcher-81 keep-runs (hashed)
 
-Hashed `base.json` / `head.json` land here after the Mac `RUN_DIR` is copied:
+Hashed from the Mac `--keep-runs` directory (30 Nov 2026, one case):
 
-`/Users/a.hussein/Downloads/Personal/langgraph-regression-guard/lgcov-bench/ldr-81/runs-20261130-071823/local-deep-researcher-81`
+`lgcov-bench/ldr-81/runs-20261130-071823/local-deep-researcher-81`
 
-That directory is not on this VM. Do not invent run JSON. `#81` metrics in
-`docs/benchmark.md` are filled from the live `--keep-runs` table (same process as
-keep-runs then score). `--from-runs` cannot run until these files exist.
+Same scheme as `open_deep_research-163/` (`tests/fixtures/bench_runs/README.md`): each step's
+`input`, `output` and `goto` is the first 16 hex digits of the SHA-256 of
+`lgcov.normalize.normalize` dumped with sorted keys; the run's `inputs` are `{}`. Node names
+and `code` fingerprints are kept. This pair also keeps `router` / `routed` (node names) and
+hashes `router_state` the same way as `input` (163 had none; it would otherwise keep the
+model's summary text). `base-nodes.json` / `head-nodes.json` are the T242 name lists as saved.
+
+`--from-runs` can score this row without a live call.
