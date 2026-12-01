@@ -3829,7 +3829,7 @@ class _CantImport(_SideFailed):
 
 
 def _ldr81_search_env(b: Benchmark, misses: Path) -> dict[str, str]:
-    """Pin DuckDuckGo for this row only: first query is live, later runs replay the fixture."""
+    """Pin DuckDuckGo for this row. Replay the fixture; live-on-miss needs LGCOV_SEARCH_RECORD."""
     if b.name != LDR81:
         return {}
     fixture = Path(os.environ.get("LGCOV_SEARCH_FIXTURE") or default_fixture())

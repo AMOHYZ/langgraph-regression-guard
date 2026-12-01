@@ -5,10 +5,11 @@
 # this script runs a live A/A (base vs base, two full sides) then base+head recording
 # (head serves unchanged nodes). Slow Ollama or extra loops sit at the high end.
 #
-# DuckDuckGo is pinned by lgcov's bench-only search stub for this row: the first live
-# query is written to tests/fixtures/search/local-deep-researcher-81.json; later runs
-# (A/A second side, head, a later record that shares the fixture) replay it. A head
-# query with no fixture entry is a search miss: live, then stored, listed in the report.
+# DuckDuckGo is pinned by lgcov's bench-only search stub for this row. Default is
+# fail closed: a query missing from tests/fixtures/search/local-deep-researcher-81.json
+# does not call live DDGS(); the side raises INVALID with the query text in the reason
+# (lgcov bench stores that in the row's error). To live-on-miss and store into the
+# fixture, export LGCOV_SEARCH_RECORD=1 before this script (off unless you set it).
 #
 # Ollama temperature + seed:
 #   The agent already constructs ChatOllama(temperature=0) in graph.py. This script
