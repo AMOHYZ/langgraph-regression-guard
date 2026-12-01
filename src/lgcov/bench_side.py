@@ -66,13 +66,13 @@ def side_main(argv: list[str]) -> int:
     nodes = [a.removeprefix("--nodes=") for a in args if a.startswith("--nodes=")]  # T242
     paths = [a for a in args if not a.startswith("--nodes=")]
     live = paths[-1:] == ["--live"]  # T173: run every node, serve none
+    store = maybe_install_from_env()
     try:
         # Exception: importing user graph code can raise anything.
         graph = _load_graph(target)
     except Exception as exc:
         print(f"{type(exc).__name__}: {exc}", file=sys.stderr)
         return CANT_IMPORT
-    store = maybe_install_from_env()
     try:
         for out in map(Path, nodes):  # T242: before any case runs, so a later crash leaves them
             out.parent.mkdir(parents=True, exist_ok=True)
