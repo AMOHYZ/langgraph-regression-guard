@@ -47,14 +47,19 @@ from lgcov.attribution import (
     Result,
     Score,
     classify,
+    demote_merged_readers,
     explain_runs,
     fill_real_pr_metrics,
+    firsts_without_stream_order,
+    merged_key_readers,
     parse_benchmark,
     pending_result,
+    reducer_keys,
     render_markdown,
     render_real_pr_metrics,
     results_json,
     score,
+    shared_reducer_writers,
 )
 from lgcov.bench_round import check as check_round
 from lgcov.bench_round import (
@@ -582,6 +587,10 @@ def _node_labels(
     firsts = [_run_root(r, d) for r, d in zip(runs, drifts, strict=True)]
     nodes = [{x.node for x in d} - set(quiet) for d in drifts]
     ran = [[s.node for s in r.steps] for r in runs]
+    triples = [(s.node, s.input, s.output) for r in runs for s in r.steps]
+    writers = shared_reducer_writers(triples, reducer_keys(channels[0] or channels[1]))
+    readers = merged_key_readers(triples, writers)
+    firsts = list(firsts_without_stream_order(firsts, writers, readers))
     by_node = classify(set().union(*nodes), codes, probes, graphs)
     labelled = {*by_node.root, *by_node.propagated, *by_node.inconclusive}
     by_node = replace(by_node, parts={n: part_hits[n] for n in labelled if n in part_hits})
@@ -595,6 +604,7 @@ def _node_labels(
         same,
         route_hits,
     )
+    labels = demote_merged_readers(labels, readers)
     # The trust rules: the PR's code writes the units, so only a root unit, which blocks too, can
     # take its container's label away. A unit base never recorded is never propagated (`classify`).
     labels = _without_containers(labels, set(labels.root) - top)

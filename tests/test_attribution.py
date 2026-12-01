@@ -22,8 +22,10 @@ from lgcov.attribution import (
     Result,
     Score,
     classify,
+    demote_merged_readers,
     drift_exceeds_noise,
     explain_runs,
+    firsts_without_stream_order,
     macro,
     micro,
     noise_check,
@@ -32,6 +34,7 @@ from lgcov.attribution import (
     render_markdown,
     results_json,
     score,
+    verdict_json,
     word_jaccard,
 )
 
@@ -298,6 +301,16 @@ def test_a_short_changed_passage_in_a_long_output_registers_only_with_no_spread(
     assert drift_exceeds_noise([report], [changed])
     reworded = report.replace("finding7 holds.", "finding7 mostly holds, with two caveats.")
     assert not drift_exceeds_noise([report, reworded], [changed])
+
+
+def test_verdict_json_omits_stream_order_and_demotes_merged_key_readers() -> None:
+    labels = NodeLabels(root=("a", "sink"), propagated=("b",), inconclusive={})
+    demoted = demote_merged_readers(labels, {"sink"})
+    assert demoted.root == ("a",) and "sink" in demoted.propagated
+    assert firsts_without_stream_order(["b"], {"parts": ("a", "b")}, {"sink"}) == (None,)
+    text = verdict_json(demoted)
+    assert text == verdict_json(NodeLabels(root=("a",), propagated=("b", "sink"), inconclusive={}))
+    assert '"unsupported": null' in text
 
 
 def test_classify_names_every_changed_node_that_drifts_on_its_own_input_root() -> None:
