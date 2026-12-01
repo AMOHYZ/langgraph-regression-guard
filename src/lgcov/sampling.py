@@ -19,6 +19,7 @@ from statistics import fmean
 
 from lgcov.cassette import TRANSPORT_ERRORS
 from lgcov.drift_gate import Outcome
+from lgcov.fail_grounding import ground_fail, report_and_notes
 from lgcov.judge_gate import GateOutcome, gate_outcome
 from lgcov.judge_reason import (
     JudgeReason,
@@ -120,6 +121,27 @@ def judge_samples(
             continue
         ms = (clock() - start) * 1000
         t_in, t_out = usage_tokens(v.raw) or (None, None)
+        reason = reason_from_raw(v.raw)
+        if v.score < 0.5 and reason is not None:
+            report, notes = report_and_notes(packet.node_input, packet.node_output)
+            # Only a report↔notes pair can ground a fail; other node I/O is left as-is.
+            grounded = ground_fail(reason, report, notes) if report and notes else None
+            if grounded is not None and not grounded.grounded:
+                # Ungrounded fail is needs_human, never a pass and never a KPI fail.
+                samples.append(
+                    Sample(
+                        None,
+                        v.confidence,
+                        ms,
+                        t_in,
+                        t_out,
+                        None,
+                        error=grounded.reason,
+                        label="needs_human",
+                        reason=reason,
+                    )
+                )
+                continue
         samples.append(
             Sample(
                 v.score >= 0.5,
@@ -129,7 +151,7 @@ def judge_samples(
                 t_out,
                 v.score,
                 label=v.label,
-                reason=reason_from_raw(v.raw),
+                reason=reason,
             )
         )
     return tuple(samples)
@@ -156,12 +178,16 @@ class CaseStats:
         return self.pass_at_k and not self.pass_hat_k
 
 
+def _is_infra_sample(sample: Sample) -> bool:
+    return sample.passed is None and sample.label != "needs_human"
+
+
 def case_stats(case_id: str, samples: Sequence[Sample]) -> CaseStats:
     valid = [s for s in samples if s.passed is not None]
     return CaseStats(
         case_id=case_id,
         k=len(valid),
-        infra=len(samples) - len(valid),
+        infra=sum(1 for s in samples if _is_infra_sample(s)),
         passes=sum(1 for s in valid if s.passed),
         confidence=fmean(s.confidence for s in valid) if valid else 0.0,
     )
@@ -304,7 +330,7 @@ def kpi_stats(
         worse=tuple(worse),
         score_range=max(kpi.score_map.values()) - min(kpi.score_map.values()),
         infra_reasons=tuple(
-            Counter(s.error for s in samples if s.error and s.passed is None).most_common()
+            Counter(s.error for s in samples if s.error and _is_infra_sample(s)).most_common()
         ),
         case_labels=()
         if code

@@ -279,7 +279,10 @@ def test_judge_samples_keeps_fail_when_reason_step_errors(
 
 
 def test_a_failing_case_gets_one_short_pr_comment_line() -> None:
-    samples = judge_samples(FakeJudge(GROUNDED, "fail"), {"q": "s"}, {"a": "s"}, 1)
+    inp = {"notes": "notes do not contain that synthetic claim"}
+    out = {"report": "synthetic claim is not supported by the notes"}
+    samples = judge_samples(FakeJudge(GROUNDED, "fail"), inp, out, 1)
+    assert samples[0].passed is False
     stats = kpi_stats(GROUNDED, 1, {"c0": samples}, {"c0": samples})
     [line] = fail_reason_lines([stats])
     assert line.startswith("`c0` fail")
