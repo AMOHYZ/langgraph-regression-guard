@@ -1,0 +1,113 @@
+{
+ "runs": [
+  {
+   "inputs": {},
+   "steps": [
+    {
+     "code": "4972da03d536a3be",
+     "input": "458e358e53a74d69",
+     "node": "generate_query",
+     "output": "ae6f41b19a95ac56"
+    },
+    {
+     "code": "6c1b8a069c7cb5f3",
+     "input": "a662714fc949c0bb",
+     "node": "web_research",
+     "output": "5ad7e5bf73eefda8"
+    },
+    {
+     "code": "4215326320d518c8",
+     "input": "913d5ef8b7478a68",
+     "node": "summarize_sources",
+     "output": "04e650ed9cea4b0f"
+    },
+    {
+     "code": "8dc453a9287754dc",
+     "input": "4cde5f27a6e328b5",
+     "node": "reflect_on_summary",
+     "output": "e9c2c6e2dbf62a69",
+     "routed": [
+      "web_research"
+     ],
+     "router": "2ed4480de1004c07",
+     "router_state": "75999eb96d15e6c7"
+    },
+    {
+     "code": "6c1b8a069c7cb5f3",
+     "input": "75999eb96d15e6c7",
+     "node": "web_research",
+     "output": "1a7210b450a494ae"
+    },
+    {
+     "code": "4215326320d518c8",
+     "input": "b86c09adc7a687d1",
+     "node": "summarize_sources",
+     "output": "50715e403341dc3a"
+    },
+    {
+     "code": "8dc453a9287754dc",
+     "input": "8f8374da2a969084",
+     "node": "reflect_on_summary",
+     "output": "b278bfaf09734c09",
+     "routed": [
+      "web_research"
+     ],
+     "router": "2ed4480de1004c07",
+     "router_state": "39c22a1bbaf2487e"
+    },
+    {
+     "code": "6c1b8a069c7cb5f3",
+     "input": "39c22a1bbaf2487e",
+     "node": "web_research",
+     "output": "939a833ef8e1a456"
+    },
+    {
+     "code": "4215326320d518c8",
+     "input": "e2595d83ee293c4d",
+     "node": "summarize_sources",
+     "output": "50715e403341dc3a"
+    },
+    {
+     "code": "8dc453a9287754dc",
+     "input": "e2595d83ee293c4d",
+     "node": "reflect_on_summary",
+     "output": "b278bfaf09734c09",
+     "routed": [
+      "web_research"
+     ],
+     "router": "2ed4480de1004c07",
+     "router_state": "e2595d83ee293c4d"
+    },
+    {
+     "code": "6c1b8a069c7cb5f3",
+     "input": "e2595d83ee293c4d",
+     "node": "web_research",
+     "output": "e177713d50166005"
+    },
+    {
+     "code": "4215326320d518c8",
+     "input": "6c6e9c29ec58afff",
+     "node": "summarize_sources",
+     "output": "50715e403341dc3a"
+    },
+    {
+     "code": "8dc453a9287754dc",
+     "input": "6c6e9c29ec58afff",
+     "node": "reflect_on_summary",
+     "output": "b278bfaf09734c09",
+     "routed": [
+      "finalize_summary"
+     ],
+     "router": "2ed4480de1004c07",
+     "router_state": "6c6e9c29ec58afff"
+    },
+    {
+     "code": "7b7c76ca16b11c33",
+     "input": "6c6e9c29ec58afff",
+     "node": "finalize_summary",
+     "output": "61c1284fedfd1aa2"
+    }
+   ]
+  }
+ ]
+}
