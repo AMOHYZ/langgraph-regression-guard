@@ -310,6 +310,98 @@ class NodeLabels:
     parts: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
+def verdict_json(labels: NodeLabels, unsupported_reason: str | None = None) -> str:
+    """Canonical labels for a run: root / propagated / inconclusive / unsupported, no
+    stream or `_run_root` order. Byte-identical when only sibling event order differs."""
+    doc = {
+        "inconclusive": dict(sorted(labels.inconclusive.items())),
+        "propagated": list(labels.propagated),
+        "root": list(labels.root),
+        "unsupported": unsupported_reason,
+    }
+    return json.dumps(doc, indent=2, sort_keys=True) + "\n"
+
+
+def reducer_keys(channels: Mapping[str, str] | None) -> frozenset[str]:
+    """State channels that merge concurrent writes (`BinaryOperatorAggregate`)."""
+    if not channels:
+        return frozenset()
+    return frozenset(k for k, fp in channels.items() if fp.startswith("BinaryOperatorAggregate"))
+
+
+def _stable(value: object) -> str:
+    try:
+        return json.dumps(value, sort_keys=True, default=str)
+    except TypeError:
+        return repr(value)
+
+
+def shared_reducer_writers(
+    steps: Sequence[tuple[str, object, object]],
+    keys: Collection[str],
+) -> dict[str, tuple[str, ...]]:
+    """Reducer key → nodes that wrote it in one superstep (same recorded input)."""
+    by_input: dict[str, list[tuple[str, object]]] = {}
+    for node, inp, out in steps:
+        by_input.setdefault(_stable(inp), []).append((node, out))
+    found: dict[str, set[str]] = {}
+    for group in by_input.values():
+        if len({n for n, _ in group}) < 2:
+            continue
+        for key in keys:
+            writers = [n for n, out in group if isinstance(out, Mapping) and key in out]
+            if len(set(writers)) >= 2:
+                found.setdefault(key, set()).update(writers)
+    return {k: tuple(sorted(v)) for k, v in sorted(found.items())}
+
+
+def merged_key_readers(
+    steps: Sequence[tuple[str, object, object]],
+    writers: Mapping[str, Collection[str]],
+) -> frozenset[str]:
+    """Nodes that read a shared reducer key but did not write it (downstream of the merge)."""
+    writing = {n for group in writers.values() for n in group}
+    keys = {k for k, group in writers.items() if len(group) >= 2}
+    readers: set[str] = set()
+    for node, inp, out in steps:
+        if node in writing:
+            continue
+        held = inp if isinstance(inp, Mapping) else {}
+        wrote = out if isinstance(out, Mapping) else {}
+        if any(k in held and k not in wrote for k in keys):
+            readers.add(node)
+    return frozenset(readers)
+
+
+def firsts_without_stream_order(
+    firsts: Sequence[str | None],
+    writers: Mapping[str, Collection[str]],
+    readers: Collection[str] = (),
+) -> tuple[str | None, ...]:
+    """Drop a first-drift name that is only a sibling writer or a merged-key reader.
+
+    Root is Rule A (fingerprint + own-output probe), never callback / stream / `_run_root`
+    order among parallel reducer siblings.
+    """
+    sibling = {n for group in writers.values() if len(group) >= 2 for n in group}
+    skip = sibling | set(readers)
+    return tuple(None if f in skip else f for f in firsts)
+
+
+def demote_merged_readers(labels: NodeLabels, readers: Collection[str]) -> NodeLabels:
+    """A node that only reads the merged reducer key is propagated, never root."""
+    extra = tuple(n for n in labels.root if n in readers)
+    if not extra:
+        return labels
+    return NodeLabels(
+        tuple(n for n in labels.root if n not in readers),
+        tuple(dict.fromkeys((*labels.propagated, *extra))),
+        {n: why for n, why in labels.inconclusive.items() if n not in readers},
+        {n: k for n, k in labels.routing.items() if n not in readers},
+        {n: p for n, p in labels.parts.items() if n not in readers},
+    )
+
+
 def classify(
     drifted: Collection[str],
     codes: tuple[Mapping[str, str | None], Mapping[str, str | None]],
