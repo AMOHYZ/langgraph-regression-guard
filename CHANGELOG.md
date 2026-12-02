@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **ReplayGate comparison (T283).** `docs/why-us.md` adds a table against ReplayGate 0.1.0 (declared `change.json`, DAG-only, declared deps, published miss rates).
 - **Experimental (T195).** A judge FAIL counts toward the KPI only when the fail reason is lexically grounded in the report and notes; otherwise the sample is `needs_human`, never a pass. Jev choice payload unchanged.
 - **T211 live probe.** `lgcov bench --live-probe` (off by default) re-runs only inconclusive nodes on recorded inputs, N=5, temperature 0 + fixed seed (Ollama $0). Decision: **root** if probe output differs from base beyond the A/A noise floor on the same inputs; **propagated** if probe on head-inputs matches base behaviour; **still inconclusive** if probe noise ≥ the drift. Prints N, noise floor, and drift per node. #81 before (live table, no live probe): root P 1.00 (1/1), R 0.33 (1/3). After: TODO until Mac Ollama `RUN_DIR` from `bash scripts/record-ldr-81.sh`.
 - **Hashed #81 keep-runs.** `tests/fixtures/bench_runs/local-deep-researcher-81/` is the Mac pair with input/output/goto hashed as T162, so `--from-runs` scores it with no model text and no live call.
