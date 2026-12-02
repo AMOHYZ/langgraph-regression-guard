@@ -158,6 +158,26 @@ replay recorded calls too. lgcov's unit is the graph node.
 LangSmith, Opik, Kitaru, Langfuse, Braintrust, promptfoo and DeepEval, scored column by
 column against lgcov: [bake-off.md](bake-off.md).
 
+ReplayGate 0.1.0 vs lgcov, on the axes ReplayGate's README claims. ReplayGate column as of
+2 Dec 2026, v0.1.0, at commit
+[`edd74ef8`](https://github.com/surajjunni/replaygate/blob/edd74ef8/README.md). lgcov cells
+cite the function or test that proves them.
+
+| | ReplayGate (as of 2 Dec 2026, v0.1.0) | lgcov |
+|---|---|---|
+| Where the change comes from | User writes `--intervention change.json` (which step's prompt or model, and the new value). [Try it](https://github.com/surajjunni/replaygate/blob/edd74ef8/README.md#try-it) | Recorded node fingerprints vs the loaded graph (`cassette.py:changed_nodes`, `fingerprint.py:fingerprint`). No `change.json` input. |
+| Graph shape | "Agents whose steps run in a simple one-way order (no loops)… Loops and hidden-state agents are turned away." [What it supports](https://github.com/surajjunni/replaygate/blob/edd74ef8/README.md#what-it-supports) | Command loops are recorded and served, not turned away (`tests/test_cassette_command.py::test_a_loop_of_command_nodes_holding_messages_is_served`). |
+| Dependencies | User declares `deps=[...]`. A missing edge can reuse a stale result. LangGraph recordings with missed links are marked "unverified" and will not give a confident PASS (NOT SURE) unless `--accept-unverified-deps`. [Record your runs](https://github.com/surajjunni/replaygate/blob/edd74ef8/README.md#record-your-runs) | No declared-deps API (`src/` has no `deps=`). Serve when fingerprint and masked input match (`cassette.py:replay`). |
+| Miss rate on a synthetic test | Hidden-edge frequency 10% → false-negative rate 0.10, 50% → 0.50. "The headline benchmark is synthetic." [`docs/substack_launch.md`](https://github.com/surajjunni/replaygate/blob/edd74ef8/docs/substack_launch.md). README itself only says it measures misses via `replaygate benchmark` (no numbers). [It tells you when it might be wrong](https://github.com/surajjunni/replaygate/blob/edd74ef8/README.md#it-tells-you-when-it-might-be-wrong) | not shown |
+| Output per node | One verdict and impact for the declared change (`change: responder` in the sample report). No root vs propagated label found in the README. [Try it](https://github.com/surajjunni/replaygate/blob/edd74ef8/README.md#try-it) | Root vs propagated per node (`attribution.py:classify`; PR table `cli.py:_replay_markdown`). |
+| Shared state / parallel siblings | unknown | changed sibling = root, merge sink = propagated; no unsupported returned (shown on a 2-sibling fixture with a fake LLM; `tests/test_parallel_siblings.py::test_changed_sibling_is_root_and_merged_key_reader_is_propagated`) |
+
+Where ReplayGate is ahead: it publishes its own false-negative rate against hidden-edge
+frequency on a synthetic test; lgcov has no comparable miss-rate table in code. Its input
+is a declared prompt or model `change.json`, so a prompt swap can be gated without a
+node-function fingerprint. The sample report includes a 95% CI vs a margin and exit 0 / 1 /
+2 on that declared change. It is explicit that loops are turned away.
+
 - [Reenact](https://github.com/Manas-33/Reenact) (0.2.0, MIT): records model, tool and
   MCP calls once and replays the current code against them offline. On divergence it
   fails, flags or re-runs live (capped by `--max-live`), with blocking and advisory
@@ -300,6 +320,14 @@ On 31 Oct 2026, from each tool's README and, where named, its source:
   follow-up memo of that day, which read each tool's README, docs or PyPI page. Only what those sources mark as read on the page is used. They did not check
   LangSmith, Braintrust, Confident AI or LangWatch for (e) and (f). Kitaru's replay and
   LangGraph adapter docs were re-read here at commit `1501489`.
+- 2 Dec 2026: ReplayGate 0.1.0 README and `docs/substack_launch.md` at `edd74ef8`
+  (https://github.com/surajjunni/replaygate); lgcov cells from `fingerprint.py:fingerprint`,
+  `cassette.py` (`changed_nodes`, `replay`), `attribution.py:classify`, `cli.py:_replay_markdown`,
+  `tests/test_cassette_command.py::test_a_loop_of_command_nodes_holding_messages_is_served`,
+  `tests/test_parallel_siblings.py::test_changed_sibling_is_root_and_merged_key_reader_is_propagated`.
+  T121 synthetic numbers in [benchmark.md](benchmark.md) score root precision/recall of named
+  nodes, not a false-negative rate of serving a node when a dependency edge is missing, so the
+  miss-rate cell stays not shown.
 - lgcov's synthetic and #163 numbers: [benchmark.md](benchmark.md) at this commit.
 - Not compared live: Reenact records LangChain chat-model and tool calls through
   callbacks, and the demo agent's fake LLM is plain Python, so Reenact would record
