@@ -1,8 +1,7 @@
 # local-deep-researcher-81 keep-runs (hashed)
 
-Hashed from the Mac `--keep-runs` directory (30 Nov 2026, one case):
-
-`lgcov-bench/ldr-81/runs-20261130-071823/local-deep-researcher-81`
+T289 hashed pair (`base.json` / `head.json` / `*-nodes.json`). Mac `RUN_DIR` stayed off this
+tree. Live After vs Before: root P 1/1, R 1/3, found root `finalize_summary` only.
 
 Same scheme as `open_deep_research-163/` (`tests/fixtures/bench_runs/README.md`): each step's
 `input`, `output` and `goto` is the first 16 hex digits of the SHA-256 of
@@ -11,4 +10,4 @@ and `code` fingerprints are kept. This pair also keeps `router` / `routed` (node
 hashes `router_state` the same way as `input` (163 had none; it would otherwise keep the
 model's summary text). `base-nodes.json` / `head-nodes.json` are the T242 name lists as saved.
 
-`--from-runs` can score this row without a live call.
+`--from-runs` can score this row without a live call (`--from-runs` cannot `--live-probe`).
