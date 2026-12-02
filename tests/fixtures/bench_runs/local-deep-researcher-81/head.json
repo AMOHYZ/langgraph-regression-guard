@@ -7,105 +7,105 @@
      "code": "4972da03d536a3be",
      "input": "458e358e53a74d69",
      "node": "generate_query",
-     "output": "ae6f41b19a95ac56"
+     "output": "877ed16ab922e75c"
     },
     {
      "code": "6c1b8a069c7cb5f3",
-     "input": "a662714fc949c0bb",
+     "input": "c7c7078967844846",
      "node": "web_research",
-     "output": "5ad7e5bf73eefda8"
+     "output": "62ca1c95630f4396"
     },
     {
      "code": "fbdb4ee4e24c2791",
-     "input": "913d5ef8b7478a68",
+     "input": "d0e5765245c6e668",
      "node": "summarize_sources",
-     "output": "04e650ed9cea4b0f"
+     "output": "cf7d997e638919c9"
     },
     {
      "code": "55ed96c004133818",
-     "input": "4cde5f27a6e328b5",
+     "input": "c2e1ed0f5490cade",
      "node": "reflect_on_summary",
-     "output": "af6df0cefe53e03a",
+     "output": "21cdfd333a594d95",
      "routed": [
       "web_research"
      ],
      "router": "2ed4480de1004c07",
-     "router_state": "f30c2abe322b3bbb"
+     "router_state": "e92125f4e991623f"
     },
     {
      "code": "6c1b8a069c7cb5f3",
-     "input": "f30c2abe322b3bbb",
+     "input": "e92125f4e991623f",
      "node": "web_research",
-     "output": "1a7210b450a494ae"
+     "output": "8f75e2ebaf3d4fbd"
     },
     {
      "code": "fbdb4ee4e24c2791",
-     "input": "85552dbd16efda7c",
+     "input": "2795c8f7e2df8617",
      "node": "summarize_sources",
-     "output": "4ee43d5e6fdacc67"
+     "output": "a92e0acd446c36f1"
     },
     {
      "code": "55ed96c004133818",
-     "input": "6d773620d7de7525",
+     "input": "56701ee5d350a898",
      "node": "reflect_on_summary",
-     "output": "5014e3efed88ca8e",
+     "output": "78fdf14622351bab",
      "routed": [
       "web_research"
      ],
      "router": "2ed4480de1004c07",
-     "router_state": "4647c980c976d09b"
+     "router_state": "c4bf2feb53f6cc1c"
     },
     {
      "code": "6c1b8a069c7cb5f3",
-     "input": "4647c980c976d09b",
+     "input": "c4bf2feb53f6cc1c",
      "node": "web_research",
-     "output": "0df7a88f26f5f79e"
+     "output": "8c6f953db81db53b"
     },
     {
      "code": "fbdb4ee4e24c2791",
-     "input": "b7de800b49a1eb2c",
+     "input": "f4678d73ab449cf5",
      "node": "summarize_sources",
-     "output": "69cdaa80b59fc1d2"
+     "output": "a92e0acd446c36f1"
     },
     {
      "code": "55ed96c004133818",
-     "input": "9de1efcf27e2ac11",
+     "input": "f4678d73ab449cf5",
      "node": "reflect_on_summary",
-     "output": "91d8cc3247725af8",
+     "output": "78fdf14622351bab",
      "routed": [
       "web_research"
      ],
      "router": "2ed4480de1004c07",
-     "router_state": "48073ec0d8fa6cad"
+     "router_state": "f4678d73ab449cf5"
     },
     {
      "code": "6c1b8a069c7cb5f3",
-     "input": "48073ec0d8fa6cad",
+     "input": "f4678d73ab449cf5",
      "node": "web_research",
-     "output": "af65a8e86dc68570"
+     "output": "c3e1f8d4cea8a07a"
     },
     {
      "code": "fbdb4ee4e24c2791",
-     "input": "14b29f62f5901564",
+     "input": "14cd32b7be5f749f",
      "node": "summarize_sources",
-     "output": "03885e2e422cc4c0"
+     "output": "a92e0acd446c36f1"
     },
     {
      "code": "55ed96c004133818",
-     "input": "75cc60ac0e3ef670",
+     "input": "14cd32b7be5f749f",
      "node": "reflect_on_summary",
-     "output": "1cbc8adc50de9a19",
+     "output": "78fdf14622351bab",
      "routed": [
       "finalize_summary"
      ],
      "router": "2ed4480de1004c07",
-     "router_state": "30e325a49e6c215d"
+     "router_state": "14cd32b7be5f749f"
     },
     {
      "code": "fa0b2954e27419f1",
-     "input": "30e325a49e6c215d",
+     "input": "14cd32b7be5f749f",
      "node": "finalize_summary",
-     "output": "a36d336cedee2850"
+     "output": "373b8e7813dc321e"
     }
    ]
   }

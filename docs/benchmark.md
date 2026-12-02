@@ -18,7 +18,7 @@ Each kind of evidence has its own section, and their numbers never combine: demo
 - **Synthetic cases come from our own generator,** so they share its assumptions about what an edit looks like; real PRs (T171) are the check.
 - **Usage counts are pending.** Request, token and error counts for the `gpt-6-luna` runs and the pilot still have to come from the usage page: see [Cost per run](#cost-per-run).
 - **lgcov's root label needs recorded samples to separate model noise.** Base run against itself gave the same root and propagated labels as both #163 runs, so #163's 1 of 1 can't be told apart from model noise without `samples`, and real-PR root precision doesn't test the kill criterion yet: see [A/A noise floor](#aa-noise-floor). The gate reads base's recorded `samples` when present (T229). `lgcov bench --noise-repeats 3` gave no false alarm on one later base-against-base run ([A/A at K=3](#aa-at-k3)).
-- **gemini-fullstack-90 and gemini-fullstack-35 are still labelled, run not recorded.** #81 numbers come from the live keep-runs table, not from `--from-runs` JSON in this tree.
+- **gemini-fullstack-90 and gemini-fullstack-35 are still labelled, run not recorded.** #81 numbers come from the live keep-runs table (After vs Before: root P 1/1, R 1/3, `finalize_summary` only). Hashed `base.json`/`head.json` live under `tests/fixtures/bench_runs/local-deep-researcher-81/`; `--from-runs` cannot `--live-probe`.
 
 ## Demo fixtures
 
@@ -322,13 +322,13 @@ uv run lgcov bench --synthetic
 This replaces only this section. Plain `lgcov bench` rewrites the whole file, so run this again after it.
 ## Real PRs
 
-A pilot, not a precision guarantee. Four yaml rows sit under [benchmark/](benchmark/): #163 plus three T171 packs promoted to `status: labels_reviewed`. **local-deep-researcher-81** is scored from the live Mac `lgcov bench --keep-runs` table (same process as keep-runs then score). `--from-runs` cannot run here: hashed `base.json`/`head.json` are not in this tree (`RUN_DIR` stayed on the Mac). Do not invent keep-run JSON. **#163** is `abstained (precision undefined, recall 0/6)`, not failed: saved-run T162 named no root. gemini-fullstack-90 and gemini-fullstack-35 remain **labelled, run not recorded**. Narrative tables below stay hand-written. The first #163 hand run used `gpt-4.1`; the second, `gpt-6-luna`, is at the end.
+A pilot, not a precision guarantee. Four yaml rows sit under [benchmark/](benchmark/): #163 plus three T171 packs promoted to `status: labels_reviewed`. **local-deep-researcher-81** is scored from the live Mac `lgcov bench --keep-runs` table (same process as keep-runs then score). Hashed `base.json`/`head.json` (T289) are in `tests/fixtures/bench_runs/local-deep-researcher-81/` so `--from-runs` can score offline; `--from-runs` cannot `--live-probe`. Live After vs Before: root P 1/1, R 1/3, found root `finalize_summary` only. Do not invent keep-run JSON. **#163** is `abstained (precision undefined, recall 0/6)`, not failed: saved-run T162 named no root. gemini-fullstack-90 and gemini-fullstack-35 remain **labelled, run not recorded**. Narrative tables below stay hand-written. The first #163 hand run used `gpt-4.1`; the second, `gpt-6-luna`, is at the end.
 
 **Labels.** gemini-fullstack-90, gemini-fullstack-35, and local-deep-researcher-81: `labels: agent-panel-3 (single model family), unanimous on 13/13 nodes`. open_deep_research-163 keeps its existing human-reviewed labels ([open_deep_research-163.yaml](benchmark/open_deep_research-163.yaml)); that pack is not agent-panel-3.
 
 ### Metrics from results (offline)
 
-Filled from the live keep-runs table for #81 (`lgcov.stats.wilson` 95% CIs on each cell's count: `tp of tp+fp` for precision, `tp of tp+fn` for recall). Not from `--from-runs` JSON in this tree, and not from `--fill-real-prs`. Does not rewrite the hand narrative below. **Reenact contrast** here means the same *first divergence* baseline the synthetic tables already compare against — not a Reenact product hook. A/A is not a scored row.
+Filled from the live keep-runs table for #81 (`lgcov.stats.wilson` 95% CIs on each cell's count: `tp of tp+fp` for precision, `tp of tp+fn` for recall). After vs Before: root P 1/1, R 1/3, `finalize_summary` only. Hashed JSON is in-tree for `--from-runs` (no live probe). Not from `--fill-real-prs`. Does not rewrite the hand narrative below. **Reenact contrast** here means the same *first divergence* baseline the synthetic tables already compare against — not a Reenact product hook. A/A is not a scored row.
 
 | PR / benchmark | root precision | root recall | propagated precision | propagated recall |
 |---|---|---|---|---|
@@ -371,9 +371,9 @@ Hit (not a miss): `finalize_summary` panel root, lgcov root. Unaffected: `genera
 | | root precision | root recall |
 |---|---|---|
 | **Before** (live keep-runs table, no live probe) | 1.00 (1/1) | 0.33 (1/3) |
-| **After** | TODO — needs Mac Ollama. Run `bash scripts/record-ldr-81.sh`, paste `RUN_DIR`. Do not invent. |
+| **After** (T289 hashed pair) | 1.00 (1/1) | 0.33 (1/3) |
 
-This VM has no Ollama; after-metrics are not filled here. `web_research` live-search drift should vanish with the DDGS stub (#280). If A/A still names it inconclusive (or root), that is a stub miss — report it, do not paper over. Search misses fail closed unless `LGCOV_SEARCH_RECORD=1` (only the first base record).
+After vs Before: same scores; found root is still `finalize_summary` only. `--from-runs` cannot `--live-probe` (saved-run nodes read `not probed`). `web_research` live-search drift should vanish with the DDGS stub (#280). If A/A still names it inconclusive (or root), that is a stub miss — report it, do not paper over. Search misses fail closed unless `LGCOV_SEARCH_RECORD=1` (only the first base record).
 
 ### Offline T162 score (#163)
 
