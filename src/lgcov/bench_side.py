@@ -104,12 +104,14 @@ def side_main(argv: list[str]) -> int:
             Path(paths[2]).write_text(json.dumps(samples, default=encode), encoding="utf-8")
     except Exception as exc:  # user graph code can raise anything: the parent reports it
         print(f"{type(exc).__name__}: {exc}", file=sys.stderr)
-        return 1
+        code = 1
+    else:
+        code = 0
     if store is not None and store.session_misses:
         print(f"search misses: {json.dumps(list(store.session_misses))}")
         if log := os.environ.get("LGCOV_SEARCH_MISSES"):
             append_misses(Path(log), store.session_misses)
-    return 0
+    return code
 
 
 if __name__ == "__main__":

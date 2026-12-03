@@ -8,6 +8,16 @@ Whether lgcov names the node a change broke (root) and the nodes that only inher
 
 Each kind of evidence has its own section, and their numbers never combine: demo fixtures, synthetic cases and real PRs. `lgcov bench --synthetic` replaces only its own section. `lgcov bench` overwrites this whole file by default and writes only the demo fixtures table and its known gaps, so pass `--out` with another path and copy those in.
 
+## Invalid rows (T291)
+
+A row is **INVALID** (not scored, left out of micro/macro) only when it has a search pin — today `local-deep-researcher-81`. Unpinned rows (#163, synthetics, demo fixtures) are **not** INVALID; the report prints `grounding: not checked` and scores them as before.
+
+- **G1.** A DuckDuckGo query missing from the search fixture during replay. The stub records the miss in a per-side ledger that survives the subprocess, even if the agent catches `Exception` and continues with empty results. The reason names G1 and the queries.
+- **G3.** The pinned row constructed a live `DDGS()` while `LGCOV_SEARCH_RECORD` was unset.
+- Recorded empty `[]` in the fixture's `by_query` is grounded, not a miss.
+
+`--keep-runs` writes `grounding.json` (misses, live constructions; page-hash check omitted until G6). `--from-runs` reads it: a saved problem INVALIDs the row; committed hashed runs with no `grounding.json` are scored and print `grounding: not re-checked (saved runs)`. `lgcov bench` exits 2 after every row has finished if any row is INVALID (same timing as an import-error row). **G6** (full-page fetch hashes / (B) hash-compare) is not in this PR.
+
 ## Limitations
 
 - **Two real PRs; scored n=1.** #81 is the scored live row. #163 is `abstained (precision undefined, recall 0/6)`, not a failed 0 of 0 / 0 of 6. The two #163 live pilots are the same PR and question, so they aren't two data points.
@@ -374,7 +384,7 @@ Hit (not a miss): `finalize_summary` panel root, lgcov root. Unaffected: `genera
 | **After (#285)** no-search / empty-fixture (do not treat as with-search) | 1.00 (1/1) | 0.33 (1/3) |
 | **After** (with-search stub, 7 queries, pass 2 VALID, RECORD unset) | 1.00 (3/3) | 1.00 (3/3) |
 
-This After: root P/R/F1 1.00/1.00/1.00, propagated 1.00; found roots `finalize_summary`, `reflect_on_summary`, `summarize_sources`. A/A: no root; `web_research` not inconclusive. Live-probe N=5: `reflect_on_summary` floor 0.000 drift 0.722; `summarize_sources` 0.000 / 0.913; `web_research` 0.000 / 0.000 (both LLM nodes settled; they were inconclusive on 30 Nov / empty-fixture). `--from-runs` cannot `--live-probe` (saved-run nodes read `not probed`). DDG queries stubbed; full-page fetches still live but byte-identical to seed (Ahmed G6b) — not cassette-replay of HTML. Search misses fail closed unless `LGCOV_SEARCH_RECORD=1` (only the first base record).
+This After: root P/R/F1 1.00/1.00/1.00, propagated 1.00; found roots `finalize_summary`, `reflect_on_summary`, `summarize_sources`. A/A: no root; `web_research` not inconclusive. Live-probe N=5: `reflect_on_summary` floor 0.000 drift 0.722; `summarize_sources` 0.000 / 0.913; `web_research` 0.000 / 0.000 (both LLM nodes settled; they were inconclusive on 30 Nov / empty-fixture). `--from-runs` cannot `--live-probe` (saved-run nodes read `not probed`). DDG queries stubbed; full-page fetches still live but byte-identical to seed (Ahmed G6b) — not cassette-replay of HTML. Search misses fail closed unless `LGCOV_SEARCH_RECORD=1` (only the first base record). A miss or live `DDGS()` on this pinned row is INVALID (see [Invalid rows](#invalid-rows-t291)); G6 page hashes come later.
 
 ### Offline T162 score (#163)
 

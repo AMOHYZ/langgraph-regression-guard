@@ -25,6 +25,8 @@ from typing import Literal
 
 LDR81 = "local-deep-researcher-81"
 RECORD_ENV = "LGCOV_SEARCH_RECORD"
+LIVE_ENV = "LGCOV_SEARCH_LIVE"
+MISSES_ENV = "LGCOV_SEARCH_MISSES"
 _DDGS_PACKAGES = ("duckduckgo_search", "ddgs")
 
 
@@ -79,12 +81,13 @@ class SearchStore:
         existing = self.payload(query)
         if existing is not None:
             return existing
+        self.session_misses = (*self.session_misses, query)
+        note_miss(query)
         if not self._recording():
             raise SearchStubClosed(f"INVALID: search query not in the fixture: {query!r}")
         value = live()
         queries = self._queries()
         queries[query] = value
-        self.session_misses = (*self.session_misses, query)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         body = {"by_query": queries, "misses": list(self.session_misses)}
         partial = self.path.with_name(f"{self.path.name}.partial")
@@ -102,6 +105,9 @@ def wrap_search(store: SearchStore, live: Callable[..., object]) -> Callable[...
 
 def wrap_ddgs(store: SearchStore, live_cls: type[object] | None) -> type[object]:
     """Context-manager stand-in for `DDGS`; `.text` reads the fixture (live only in record mode)."""
+
+    if live_cls is not None:
+        _hook_live_init(live_cls)
 
     class StubDDGS:
         _lgcov_search_stub = True
@@ -221,6 +227,17 @@ def pin_ollama_seed(seed: int) -> None:
         setattr(mod, "ChatOllama", factory)  # noqa: B010
 
 
+def _unique(values: Sequence[str]) -> tuple[str, ...]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for value in values:
+        if value in seen:
+            continue
+        seen.add(value)
+        out.append(value)
+    return tuple(out)
+
+
 def append_misses(path: Path, queries: Sequence[str]) -> None:
     if not queries:
         return
@@ -241,7 +258,113 @@ def read_misses(path: Path) -> tuple[str, ...]:
             found.extend(str(q) for q in raw)
         elif isinstance(raw, str):
             found.append(raw)
-    return tuple(found)
+    return _unique(found)
+
+
+def note_miss(query: str) -> None:
+    if log := os.environ.get(MISSES_ENV, "").strip():
+        append_misses(Path(log), (query,))
+
+
+def note_live() -> None:
+    if not (log := os.environ.get(LIVE_ENV, "").strip()):
+        return
+    path = Path(log)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write("1\n")
+
+
+def read_live(path: Path) -> int:
+    if not path.is_file():
+        return 0
+    return sum(1 for line in path.read_text(encoding="utf-8").splitlines() if line.strip())
+
+
+def _hook_live_init(cls: type[object]) -> None:
+    if getattr(cls, "_lgcov_live_hooked", False):
+        return
+    original = cls.__init__
+
+    def hooked(self: object, *args: object, **kwargs: object) -> None:
+        note_live()
+        original(self, *args, **kwargs)
+
+    setattr(cls, "__init__", hooked)  # noqa: B010
+    setattr(cls, "_lgcov_live_hooked", True)  # noqa: B010
+
+
+def recorded_empty_counts(path: Path) -> tuple[int, int]:
+    if not path.is_file():
+        return 0, 0
+    raw: object = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        return 0, 0
+    queries = raw.get("by_query", raw)
+    if not isinstance(queries, dict):
+        return 0, 0
+    empty = sum(1 for v in queries.values() if v == [])
+    return empty, len(queries)
+
+
+@dataclass(frozen=True)
+class SearchGrounding:
+    misses: tuple[str, ...] = ()
+    live_constructions: int = 0
+    recorded_empty: int = 0
+    recorded_total: int = 0
+    page_hashes: tuple[tuple[str, str], ...] = ()
+
+
+def write_grounding(path: Path, grounding: SearchGrounding) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    body = {
+        "misses": list(grounding.misses),
+        "live_constructions": grounding.live_constructions,
+        "recorded_empty": grounding.recorded_empty,
+        "recorded_total": grounding.recorded_total,
+        "page_hashes": dict(grounding.page_hashes),
+    }
+    partial = path.with_name(f"{path.name}.partial")
+    partial.write_text(json.dumps(body, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    partial.replace(path)
+
+
+def read_grounding(path: Path) -> SearchGrounding | None:
+    if not path.is_file():
+        return None
+    raw: object = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        return None
+    misses_raw = raw.get("misses", ())
+    misses = tuple(str(q) for q in misses_raw) if isinstance(misses_raw, list) else ()
+    live_raw = raw.get("live_constructions", 0)
+    live = live_raw if isinstance(live_raw, int) and not isinstance(live_raw, bool) else 0
+    empty_raw = raw.get("recorded_empty", 0)
+    empty = empty_raw if isinstance(empty_raw, int) and not isinstance(empty_raw, bool) else 0
+    total_raw = raw.get("recorded_total", 0)
+    total = total_raw if isinstance(total_raw, int) and not isinstance(total_raw, bool) else 0
+    hashes_raw = raw.get("page_hashes", {})
+    hashes = (
+        tuple((str(k), str(v)) for k, v in hashes_raw.items())
+        if isinstance(hashes_raw, dict)
+        else ()
+    )
+    return SearchGrounding(_unique(misses), live, empty, total, hashes)
+
+
+def invalid_reasons(
+    *, misses: Sequence[str], live_constructions: int, recording: bool
+) -> tuple[str, ...]:
+    if recording:
+        return ()
+    reasons: list[str] = []
+    if misses:
+        queries = ", ".join(f"`{q}`" for q in misses)
+        reasons.append(f"G1: search miss during replay: {queries}")
+    if live_constructions:
+        reasons.append(f"G3: live DDGS constructed with {RECORD_ENV} unset")
+    return tuple(reasons)
 
 
 def maybe_install_from_env() -> SearchStore | None:
