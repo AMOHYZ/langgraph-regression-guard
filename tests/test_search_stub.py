@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 from collections.abc import Iterator
@@ -18,6 +19,7 @@ from lgcov.search_stub import (
     RECORD_ENV,
     SearchStore,
     SearchStubClosed,
+    default_fixture,
     install_ldr81_search,
     maybe_install_from_env,
     pin_search,
@@ -272,6 +274,32 @@ def test_record_mode_env_enables_live_on_miss(
     wrap_search(store, live)("q")
     assert calls == ["q"]
     assert store.session_misses == ("q",)
+
+
+COMMITTED_LDR81_FIXTURE_SHA256 = "4b40ba2b21a51590f1e9329a493ab251f1a4b707838608b6e5a3e166f1baa776"
+
+
+def test_committed_ldr81_fixture_has_seven_queries_and_fails_closed_on_miss() -> None:
+    path = default_fixture()
+    store = SearchStore(path)
+    raw: object = json.loads(path.read_text(encoding="utf-8"))
+    assert isinstance(raw, dict)
+    by_query = raw.get("by_query")
+    assert isinstance(by_query, dict)
+    assert len(by_query) == 7
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    assert digest == COMMITTED_LDR81_FIXTURE_SHA256
+    _BoomDDGS.constructions = 0
+    with _fake_ddgs_packages(_BoomDDGS):
+        install_ldr81_search(store)
+        ddgs_cls = sys.modules["duckduckgo_search"].DDGS
+        with ddgs_cls() as ddgs:
+            text = ddgs.text
+            assert callable(text)
+            with pytest.raises(SearchStubClosed, match=r"INVALID.*not in the fixture") as caught:
+                text("not-in-the-committed-fixture")
+            assert "not-in-the-committed-fixture" in str(caught.value)
+    assert _BoomDDGS.constructions == 0
 
 
 def test_populated_fixture_never_constructs_live_ddgs(tmp_path: Path) -> None:

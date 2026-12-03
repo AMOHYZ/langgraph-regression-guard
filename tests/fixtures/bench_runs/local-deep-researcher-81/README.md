@@ -15,3 +15,6 @@ hashes `router_state` the same way as `input` (163 had none; it would otherwise 
 model's summary text). `base-nodes.json` / `head-nodes.json` are the T242 name lists as saved.
 
 `--from-runs` can score this row without a live call (`--from-runs` cannot `--live-probe`).
+Fixture `misses` lists the 3 queries that were absent from `by_query` and live-fetched in that
+record-mode process (call order; any `live()` return, including hits or `[]`); replay uses only
+`by_query` — `misses` is last-writer metadata, not unresolved-at-replay.

@@ -3281,6 +3281,30 @@ def test_cli_bench_from_runs_scores_the_saved_163_runs_without_recording(tmp_pat
     assert "--from-runs" in md
 
 
+def test_cli_bench_from_runs_scores_the_saved_81_runs_without_recording(tmp_path: Path) -> None:
+    rows = Path(__file__).resolve().parents[1] / "docs" / "benchmark"
+    code, results, md = _bench(
+        tmp_path, str(rows), "--only", "local-deep-researcher-81", "--from-runs", str(SAVED_RUNS)
+    )
+    assert code == 0
+    row = _rows(results)["local-deep-researcher-81"]
+    assert (row["status"], row["error"]) == ("", "")
+    # Hashed keep-runs cannot live-probe (T211), so the three labelled roots stay inconclusive
+    # and `web_research` is unexplained drift — same --from-runs abstention shape as #163.
+    assert (row["found_root"], row["first_drift"]) == ([], ["web_research"])
+    assert row["inconclusive"] == {
+        "finalize_summary": "not probed: scored from saved runs",
+        "reflect_on_summary": "not probed: scored from saved runs",
+        "summarize_sources": "not probed: scored from saved runs",
+        "web_research": (
+            "drifted with no changed node before it: a change outside node code, "
+            "an edited recording, or a live call's variation"
+        ),
+    }
+    assert row["root"] == {"tp": 0, "fp": 0, "fn": 3, "precision": 0.0, "recall": 0.0, "f1": 0.0}
+    assert "--from-runs" in md
+
+
 _MIN_ROW = """
 graph: g.py:graph
 base_ref: a
