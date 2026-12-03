@@ -571,7 +571,7 @@ class Result:
     noise: tuple[tuple[str, NoiseCheck], ...] = ()  # T211: each repeated node's evidence, sorted
     live_probe: tuple[tuple[str, NoiseCheck], ...] = ()  # T211: inconclusive-only live probe
     search_misses: tuple[str, ...] = ()  # T101-B: DuckDuckGo queries recorded live on #81
-    invalid: tuple[str, ...] = ()  # T291: G1/G3 (and later G6) — not scored
+    invalid: tuple[str, ...] = ()  # T291: G1/G3/G6 — not scored
     grounding: str = ""  # "not checked" / "not re-checked (saved runs)" / ""
     recorded_empty: int = 0
     recorded_total: int = 0

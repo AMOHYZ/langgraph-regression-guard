@@ -1,7 +1,8 @@
-"""T291: pinned bench rows are INVALID on a search miss (G1) or live DDGS (G3)."""
+"""T291: pinned bench rows are INVALID on a search miss (G1), live DDGS (G3), or page hash (G6)."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 from collections.abc import Mapping
@@ -13,6 +14,9 @@ import pytest
 from lgcov.attribution import Result, Score, micro, render_markdown, results_json, score
 from lgcov.cli import main
 from lgcov.search_stub import LDR81, RECORD_ENV, default_fixture
+
+PAGE_RECORD_ENV = "LGCOV_PAGE_RECORD"
+PAGE_URL = "https://example.invalid/article"
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 SAVED_RUNS = FIXTURES / "bench_runs"
@@ -103,6 +107,58 @@ expected:
   propagated: []
 """
 
+PAGE_YAML = f"""\
+graph: graph.py:graph
+base_patch: base.py
+head_patch: head.py
+cases:
+  - {{url: {PAGE_URL}}}
+expected:
+  root: []
+  propagated: []
+"""
+
+PAGE_GRAPH = """\
+from typing import TypedDict
+import os
+
+import httpx
+from langgraph.graph import END, START, StateGraph
+
+
+def _fake_page(request: httpx.Request) -> httpx.Response:
+    mode = os.environ.get("LGCOV_PAGE_FAKE", "stable")
+    if mode == "403":
+        return httpx.Response(403, content=b"forbidden")
+    if mode == "mismatch":
+        body = b"base-body" if os.environ.get("LGCOV_BENCH_SIDE") == "base" else b"head-body"
+        return httpx.Response(200, content=body)
+    return httpx.Response(200, content=b"stable-body")
+
+
+class S(TypedDict, total=False):
+    url: str
+    body: object
+
+
+def fetch(state: S) -> S:
+    try:
+        transport = httpx.MockTransport(_fake_page)
+        with httpx.Client(transport=transport) as client:
+            response = client.get(state["url"])
+            response.raise_for_status()
+            return {"body": response.content}
+    except Exception:
+        return {"body": None}
+
+
+g = StateGraph(S)
+g.add_node("fetch", fetch)
+g.add_edge(START, "fetch")
+g.add_edge("fetch", END)
+graph = g.compile()
+"""
+
 
 def _result(name: str, invalid: tuple[str, ...] = ()) -> Result:
     found = {"b"}
@@ -150,11 +206,27 @@ def _pinned_row(
     fixture_path = tmp_path / "search.json"
     fixture_path.write_text(json.dumps(fixture) + "\n", encoding="utf-8")
     monkeypatch.setenv("LGCOV_SEARCH_FIXTURE", str(fixture_path))
+    monkeypatch.delenv(PAGE_RECORD_ENV, raising=False)
     folder = tmp_path / "rows"
     folder.mkdir()
     (folder / "base.py").write_text(graph, encoding="utf-8")
     (folder / "head.py").write_text(graph, encoding="utf-8")
     (folder / f"{LDR81}.yaml").write_text(YAML, encoding="utf-8")
+    return folder
+
+
+def _page_row(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    page_fixture: Mapping[str, object],
+    fake: str,
+) -> Path:
+    folder = _pinned_row(tmp_path, monkeypatch, PAGE_GRAPH, {"by_query": {"unused": []}})
+    (folder / f"{LDR81}.yaml").write_text(PAGE_YAML, encoding="utf-8")
+    path = tmp_path / "pages.json"
+    path.write_text(json.dumps(page_fixture) + "\n", encoding="utf-8")
+    monkeypatch.setenv("LGCOV_PAGE_FIXTURE", str(path))
+    monkeypatch.setenv("LGCOV_PAGE_FAKE", fake)
     return folder
 
 
@@ -305,3 +377,96 @@ def test_invalid_rows_are_left_out_of_scores_and_print_above_the_table() -> None
     assert f"| {LDR81} | — | — |" in md
     [saved] = json.loads(results_json([bad]))["benchmarks"]
     assert saved["invalid"] == ["G1: search miss during replay: `hello`"]
+
+
+def _page_sha(body: bytes) -> str:
+    return hashlib.sha256(body).hexdigest()
+
+
+@pytest.mark.slow
+def test_mismatched_page_body_invalidates_the_pinned_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture = {
+        "by_url": {PAGE_URL: {"status": 200, "sha256": _page_sha(b"head-body")}},
+    }
+    folder = _page_row(tmp_path, monkeypatch, fixture, "mismatch")
+    keep = tmp_path / "kept"
+    code, results, md = _bench(tmp_path, str(folder), "--keep-runs", str(keep), "--live")
+    row = _rows(results)[LDR81]
+    assert code == 2
+    reasons = row["invalid"]
+    assert isinstance(reasons, list) and any("G6" in str(r) for r in reasons)
+    assert "## INVALID" in md
+    saved: object = json.loads((keep / LDR81 / "grounding.json").read_text(encoding="utf-8"))
+    assert isinstance(saved, dict)
+    hashes = saved["page_hashes"]
+    assert isinstance(hashes, dict)
+    entry = hashes[PAGE_URL]
+    assert isinstance(entry, dict)
+    assert entry["status"] == 200
+    assert "sha256" in entry
+    dumped = json.dumps(saved)
+    assert "<html" not in dumped and "<!DOCTYPE" not in dumped
+
+
+@pytest.mark.slow
+def test_unknown_page_url_invalidates_the_pinned_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = _page_row(tmp_path, monkeypatch, {"by_url": {}}, "stable")
+    code, results, md = _bench(tmp_path, str(folder), "--live")
+    row = _rows(results)[LDR81]
+    assert code == 2
+    reasons = row["invalid"]
+    assert isinstance(reasons, list)
+    assert any("G6" in str(r) and PAGE_URL in str(r) for r in reasons)
+    assert "## INVALID" in md
+
+
+@pytest.mark.slow
+def test_matching_403_page_is_valid_and_scores_unchanged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture = {"by_url": {PAGE_URL: {"status": 403}}}
+    folder = _page_row(tmp_path, monkeypatch, fixture, "403")
+    code, results, md = _bench(tmp_path, str(folder), "--live")
+    assert code == 0
+    row = _rows(results)[LDR81]
+    assert row["invalid"] == []
+    assert row["root"] == {
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+    }
+    assert "G6" not in md
+
+
+def test_from_runs_page_hash_mismatch_is_invalid(tmp_path: Path) -> None:
+    copied = tmp_path / "runs"
+    shutil.copytree(SAVED_RUNS, copied)
+    (copied / LDR81 / "grounding.json").write_text(
+        json.dumps(
+            {
+                "misses": [],
+                "live_constructions": 0,
+                "page_hashes": {
+                    PAGE_URL: {"status": 200, "sha256": "deadbeef"},
+                },
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    code, results, md = _bench(
+        tmp_path, str(BENCH_DOCS), "--only", LDR81, "--from-runs", str(copied)
+    )
+    assert code == 2
+    row = _rows(results)[LDR81]
+    reasons = row["invalid"]
+    assert isinstance(reasons, list)
+    assert any("G6" in str(r) for r in reasons)
+    assert "## INVALID" in md
