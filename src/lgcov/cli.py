@@ -4008,7 +4008,6 @@ def _bench_one(
     try:
         with tempfile.TemporaryDirectory() as tmp:
             here = Path(tmp) if keep is None else keep / b.name
-            here.mkdir(parents=True, exist_ok=True)
             try:
                 base_target, head_target, worktrees = _bench_sides(b, Path(tmp))
                 base_root, head_root = Path(tmp) / "base", Path(tmp) / "head"
@@ -4054,6 +4053,8 @@ def _bench_one(
                     sides = {"base": (base_root, base_target), "head": (head_root, head_target)}
                     probed_live = _repeats(b, Path(tmp), sides, saved, unsure, LIVE_PROBE_N, runs)
                     row = apply_live_probe(row, probed_live)
+            except _CantImport:
+                raise  # the command's to report: it changes the exit code
             except _SideFailed as exc:  # a node crashed, say: a row, not a crash
                 side_error = str(exc)[:200]
             finally:
