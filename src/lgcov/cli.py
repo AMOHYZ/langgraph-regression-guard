@@ -220,6 +220,14 @@ from lgcov.metrics import (
     summarize,
 )
 from lgcov.normalize import normalize
+from lgcov.page_stub import (
+    BENCH_SIDE_ENV,
+    PAGE_FIXTURE_ENV,
+    default_page_fixture,
+    load_page_fixture,
+    page_record_enabled,
+    read_page_ledger,
+)
 from lgcov.pools import (
     DEFAULT_GATE,
     DEFAULT_LINEAGE,
@@ -3847,12 +3855,16 @@ def _ldr81_search_env(b: Benchmark, folder: Path) -> dict[str, str]:
     if not should_pin(b.name):
         return {}
     fixture = Path(os.environ.get("LGCOV_SEARCH_FIXTURE") or default_fixture())
+    pages = Path(os.environ.get(PAGE_FIXTURE_ENV) or default_page_fixture())
     return {
         "LGCOV_SEARCH_STUB": LDR81,
         "LGCOV_SEARCH_FIXTURE": str(fixture.resolve()),
         "LGCOV_SEARCH_MISSES": str((folder / "search-misses.jsonl").resolve()),
         "LGCOV_SEARCH_LIVE": str((folder / "search-live.jsonl").resolve()),
         "LGCOV_OLLAMA_SEED": os.environ.get("LGCOV_OLLAMA_SEED", "0"),
+        PAGE_FIXTURE_ENV: str(pages.resolve()),
+        "LGCOV_PAGE_HASHES_BASE": str((folder / "page-hashes-base.jsonl").resolve()),
+        "LGCOV_PAGE_HASHES_HEAD": str((folder / "page-hashes-head.jsonl").resolve()),
     }
 
 
@@ -3867,7 +3879,7 @@ def _run_side(b: Benchmark, side: str, root: Path, *args: str) -> None:
     done = subprocess.run(
         [sys.executable, "-m", "lgcov.bench_side", *args],
         cwd=root,
-        env={**os.environ, "PYTHONPATH": os.pathsep.join(path)},
+        env={**os.environ, "PYTHONPATH": os.pathsep.join(path), BENCH_SIDE_ENV: side},
         capture_output=True,
         text=True,
         errors="replace",
@@ -3923,10 +3935,20 @@ def _with_grounding(
         base = row or _error_row(b, error, seconds)
         return replace(base, grounding="not checked", search_misses=grounding.misses)
     live_ok = record_enabled() if recording is None else recording
+    if grounding.page_hashes_base or grounding.page_hashes_head:
+        page_base = dict(grounding.page_hashes_base)
+        page_head = dict(grounding.page_hashes_head)
+    else:
+        page_base = dict(grounding.page_hashes)
+        page_head = dict(grounding.page_hashes)
     reasons = invalid_reasons(
         misses=grounding.misses,
         live_constructions=grounding.live_constructions,
         recording=live_ok,
+        page_base=page_base,
+        page_head=page_head,
+        page_fixture=load_page_fixture(),
+        page_recording=page_record_enabled() if recording is None else False,
     )
     if reasons:
         base = _error_row(b, "", seconds)
@@ -4068,11 +4090,17 @@ def _bench_one(
                     remove = ["git", "-C", str(worktree), "worktree", "remove", "--force", "."]
                     subprocess.run(remove, check=False, capture_output=True)
             empty, total = _pin_counts(b)
+            pages_base = read_page_ledger(here / "page-hashes-base.jsonl")
+            pages_head = read_page_ledger(here / "page-hashes-head.jsonl")
+            pages = {**pages_base, **pages_head}
             grounding = SearchGrounding(
                 read_misses(here / "search-misses.jsonl"),
                 read_live(here / "search-live.jsonl"),
                 empty,
                 total,
+                tuple(pages.items()),
+                tuple(pages_base.items()),
+                tuple(pages_head.items()),
             )
             if keep is not None and should_pin(b.name):
                 write_grounding(here / "grounding.json", grounding)
@@ -4122,6 +4150,8 @@ def _bench_saved(b: Benchmark, folder: Path) -> Result:
         saved.recorded_empty or empty,
         saved.recorded_total or total,
         saved.page_hashes,
+        saved.page_hashes_base,
+        saved.page_hashes_head,
     )
     return _with_grounding(b, row, grounding, perf_counter() - start, recording=False)
 

@@ -17,11 +17,20 @@ import importlib
 import json
 import os
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
 from typing import Literal
+
+from lgcov.page_stub import (
+    PageFetch,
+    fetches_json,
+    install_page_pin,
+    invalid_page_reasons,
+    page_record_enabled,
+    parse_fetches,
+)
 
 LDR81 = "local-deep-researcher-81"
 RECORD_ENV = "LGCOV_SEARCH_RECORD"
@@ -313,7 +322,9 @@ class SearchGrounding:
     live_constructions: int = 0
     recorded_empty: int = 0
     recorded_total: int = 0
-    page_hashes: tuple[tuple[str, str], ...] = ()
+    page_hashes: tuple[tuple[str, PageFetch], ...] = ()
+    page_hashes_base: tuple[tuple[str, PageFetch], ...] = ()
+    page_hashes_head: tuple[tuple[str, PageFetch], ...] = ()
 
 
 def write_grounding(path: Path, grounding: SearchGrounding) -> None:
@@ -323,7 +334,9 @@ def write_grounding(path: Path, grounding: SearchGrounding) -> None:
         "live_constructions": grounding.live_constructions,
         "recorded_empty": grounding.recorded_empty,
         "recorded_total": grounding.recorded_total,
-        "page_hashes": dict(grounding.page_hashes),
+        "page_hashes": fetches_json(grounding.page_hashes),
+        "page_hashes_base": fetches_json(grounding.page_hashes_base),
+        "page_hashes_head": fetches_json(grounding.page_hashes_head),
     }
     partial = path.with_name(f"{path.name}.partial")
     partial.write_text(json.dumps(body, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -344,26 +357,39 @@ def read_grounding(path: Path) -> SearchGrounding | None:
     empty = empty_raw if isinstance(empty_raw, int) and not isinstance(empty_raw, bool) else 0
     total_raw = raw.get("recorded_total", 0)
     total = total_raw if isinstance(total_raw, int) and not isinstance(total_raw, bool) else 0
-    hashes_raw = raw.get("page_hashes", {})
-    hashes = (
-        tuple((str(k), str(v)) for k, v in hashes_raw.items())
-        if isinstance(hashes_raw, dict)
-        else ()
-    )
-    return SearchGrounding(_unique(misses), live, empty, total, hashes)
+    hashes = parse_fetches(raw.get("page_hashes", {}))
+    hashes_base = parse_fetches(raw.get("page_hashes_base", {}))
+    hashes_head = parse_fetches(raw.get("page_hashes_head", {}))
+    return SearchGrounding(_unique(misses), live, empty, total, hashes, hashes_base, hashes_head)
 
 
 def invalid_reasons(
-    *, misses: Sequence[str], live_constructions: int, recording: bool
+    *,
+    misses: Sequence[str],
+    live_constructions: int,
+    recording: bool,
+    page_base: Mapping[str, PageFetch] | None = None,
+    page_head: Mapping[str, PageFetch] | None = None,
+    page_fixture: Mapping[str, PageFetch] | None = None,
+    page_recording: bool | None = None,
 ) -> tuple[str, ...]:
-    if recording:
-        return ()
     reasons: list[str] = []
-    if misses:
-        queries = ", ".join(f"`{q}`" for q in misses)
-        reasons.append(f"G1: search miss during replay: {queries}")
-    if live_constructions:
-        reasons.append(f"G3: live DDGS constructed with {RECORD_ENV} unset")
+    if not recording:
+        if misses:
+            queries = ", ".join(f"`{q}`" for q in misses)
+            reasons.append(f"G1: search miss during replay: {queries}")
+        if live_constructions:
+            reasons.append(f"G3: live DDGS constructed with {RECORD_ENV} unset")
+    record_pages = page_record_enabled() if page_recording is None else page_recording
+    if page_base is not None or page_head is not None or page_fixture is not None:
+        reasons.extend(
+            invalid_page_reasons(
+                base=page_base or {},
+                head=page_head or {},
+                fixture=page_fixture,
+                recording=record_pages,
+            )
+        )
     return tuple(reasons)
 
 
@@ -374,5 +400,6 @@ def maybe_install_from_env() -> SearchStore | None:
     fixture = Path(os.environ.get("LGCOV_SEARCH_FIXTURE") or default_fixture())
     store = pin_search(name, fixture)
     install_ldr81_search(store)
+    install_page_pin()
     pin_ollama_seed(int(os.environ.get("LGCOV_OLLAMA_SEED", "0")))
     return store

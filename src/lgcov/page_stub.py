@@ -1,0 +1,290 @@
+"""Bench-only full-page fetch hashes for `local-deep-researcher-81` (T291 G6, pick B).
+
+Live `httpx.Client.get` / `fetch_raw_content` still hit the network. This records
+`status` and, for 2xx, `sha256` of raw `response.content` *before* the agent swallows a
+403. Replay compares base vs head and, when present, `tests/fixtures/pages/…`. No HTML
+bodies are stored. Wrap `httpx.Client` in `maybe_install_from_env` before `_load_graph`.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sys
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+
+PAGE_RECORD_ENV = "LGCOV_PAGE_RECORD"
+PAGE_FIXTURE_ENV = "LGCOV_PAGE_FIXTURE"
+PAGE_HASHES_ENV = "LGCOV_PAGE_HASHES"
+BENCH_SIDE_ENV = "LGCOV_BENCH_SIDE"
+
+
+@dataclass(frozen=True)
+class PageFetch:
+    status: int
+    sha256: str | None = None
+
+
+def page_record_enabled() -> bool:
+    return os.environ.get(PAGE_RECORD_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def default_page_fixture() -> Path:
+    return (
+        Path(__file__).resolve().parents[2]
+        / "tests"
+        / "fixtures"
+        / "pages"
+        / "local-deep-researcher-81.json"
+    )
+
+
+def _status_only(status: int) -> bool:
+    return not (200 <= status < 300)
+
+
+def fetch_json(fetch: PageFetch) -> dict[str, int | str]:
+    body: dict[str, int | str] = {"status": fetch.status}
+    if fetch.sha256 is not None and not _status_only(fetch.status):
+        body["sha256"] = fetch.sha256
+    return body
+
+
+def fetches_json(rows: tuple[tuple[str, PageFetch], ...]) -> dict[str, dict[str, int | str]]:
+    return {url: fetch_json(fetch) for url, fetch in rows}
+
+
+def parse_fetch(raw: object) -> PageFetch | None:
+    if not isinstance(raw, dict):
+        return None
+    status_raw = raw.get("status")
+    if not isinstance(status_raw, int) or isinstance(status_raw, bool):
+        return None
+    sha_raw = raw.get("sha256")
+    sha = sha_raw if isinstance(sha_raw, str) else None
+    return PageFetch(status_raw, sha)
+
+
+def parse_fetches(raw: object) -> tuple[tuple[str, PageFetch], ...]:
+    if not isinstance(raw, dict):
+        return ()
+    found: list[tuple[str, PageFetch]] = []
+    for key, value in raw.items():
+        fetch = parse_fetch(value)
+        if fetch is None:
+            continue
+        found.append((str(key), fetch))
+    return tuple(found)
+
+
+def load_page_fixture(path: Path | None = None) -> dict[str, PageFetch]:
+    env = os.environ.get(PAGE_FIXTURE_ENV)
+    fixture = path if path is not None else Path(env or default_page_fixture())
+    if not fixture.is_file():
+        return {}
+    loaded: object = json.loads(fixture.read_text(encoding="utf-8"))
+    if not isinstance(loaded, dict):
+        return {}
+    by_url = loaded.get("by_url", loaded)
+    return dict(parse_fetches(by_url))
+
+
+def append_page_ledger(path: Path, url: str, fetch: PageFetch) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"url": url, **fetch_json(fetch)}) + "\n")
+
+
+def read_page_ledger(path: Path) -> dict[str, PageFetch]:
+    if not path.is_file():
+        return {}
+    found: dict[str, PageFetch] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        raw: object = json.loads(line)
+        if not isinstance(raw, dict):
+            continue
+        url = raw.get("url")
+        fetch = parse_fetch(raw)
+        if isinstance(url, str) and fetch is not None:
+            found[url] = fetch
+    return found
+
+
+def _ledger_path() -> Path | None:
+    if direct := os.environ.get(PAGE_HASHES_ENV, "").strip():
+        return Path(direct)
+    side = os.environ.get(BENCH_SIDE_ENV, "").strip().lower()
+    if not side:
+        return None
+    key = f"{PAGE_HASHES_ENV}_{side.upper()}"
+    if log := os.environ.get(key, "").strip():
+        return Path(log)
+    return None
+
+
+def _write_fixture(path: Path, by_url: dict[str, PageFetch]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    body = {"by_url": fetches_json(tuple(by_url.items()))}
+    partial = path.with_name(f"{path.name}.partial")
+    partial.write_text(json.dumps(body, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    partial.replace(path)
+
+
+def _maybe_record_fixture(url: str, fetch: PageFetch) -> None:
+    if not page_record_enabled():
+        return
+    path = Path(os.environ.get(PAGE_FIXTURE_ENV) or default_page_fixture())
+    by_url = load_page_fixture(path)
+    if url in by_url:
+        return
+    by_url[url] = fetch
+    _write_fixture(path, by_url)
+
+
+def _digest(content: object, status: int) -> str | None:
+    if _status_only(status):
+        return None
+    if isinstance(content, (bytes, bytearray)):
+        return hashlib.sha256(bytes(content)).hexdigest()
+    return None
+
+
+def observe_response(url: str, response: object, ledger: Path | None = None) -> PageFetch:
+    status_raw = getattr(response, "status_code", 0)
+    status = status_raw if isinstance(status_raw, int) and not isinstance(status_raw, bool) else 0
+    fetch = PageFetch(status, _digest(getattr(response, "content", None), status))
+    path = ledger if ledger is not None else _ledger_path()
+    if path is not None:
+        append_page_ledger(path, url, fetch)
+    _maybe_record_fixture(url, fetch)
+    return fetch
+
+
+def invalid_page_reasons(
+    *,
+    base: Mapping[str, PageFetch],
+    head: Mapping[str, PageFetch],
+    fixture: Mapping[str, PageFetch] | None,
+    recording: bool,
+) -> tuple[str, ...]:
+    if recording:
+        return ()
+    reasons: list[str] = []
+    seen: set[str] = set()
+
+    def add(reason: str) -> None:
+        if reason not in seen:
+            seen.add(reason)
+            reasons.append(reason)
+
+    for url in sorted(set(base) | set(head)):
+        left, right = base.get(url), head.get(url)
+        if left is None or right is None:
+            add(f"G6: page URL unknown to the other side: `{url}`")
+            continue
+        if left.status != right.status:
+            add(f"G6: page status drifted `{url}`: {left.status} vs {right.status}")
+            continue
+        if not _status_only(left.status) and left.sha256 != right.sha256:
+            add(f"G6: page hash drifted `{url}`")
+    if fixture is not None:
+        observed = {**dict(base), **dict(head)}
+        for url, fetch in observed.items():
+            recorded = fixture.get(url)
+            if recorded is None:
+                add(f"G6: page URL not in the fixture: `{url}`")
+                continue
+            if fetch.status != recorded.status:
+                add(
+                    f"G6: page status mismatch vs fixture `{url}`: "
+                    f"{fetch.status} vs {recorded.status}"
+                )
+                continue
+            if not _status_only(fetch.status) and fetch.sha256 != recorded.sha256:
+                add(f"G6: page hash mismatch vs fixture `{url}`")
+    return tuple(reasons)
+
+
+def _wrap_client_class(live: type[object]) -> type[object]:
+    class Client:
+        _lgcov_page_stub = True
+
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            self._inner = live(*args, **kwargs)
+
+        def __enter__(self) -> Client:
+            enter = getattr(self._inner, "__enter__", None)
+            if callable(enter):
+                entered = enter()
+                if entered is not self._inner and entered is not None:
+                    self._inner = entered
+            return self
+
+        def __exit__(self, *exc: object) -> bool:
+            leave = getattr(self._inner, "__exit__", None)
+            if callable(leave):
+                return bool(leave(*exc))
+            return False
+
+        def get(self, url: str, *args: object, **kwargs: object) -> object:
+            getter = getattr(self._inner, "get", None)
+            if not callable(getter):
+                raise TypeError("httpx.Client has no callable get()")
+            response = getter(url, *args, **kwargs)
+            observe_response(str(url), response)
+            return response
+
+        def __getattr__(self, name: str) -> object:
+            return getattr(self._inner, name)
+
+    return Client
+
+
+def wrap_httpx_client() -> type[object] | None:
+    try:
+        import httpx
+    except ImportError:
+        return None
+    live = getattr(httpx, "Client", None)
+    if not isinstance(live, type):
+        return None
+    if getattr(live, "_lgcov_page_stub", False):
+        return live
+    wrapped = _wrap_client_class(live)
+    setattr(httpx, "Client", wrapped)  # noqa: B010
+    return wrapped
+
+
+def wrap_fetch_raw_content() -> int:
+    """Rebind loaded `fetch_raw_content` so a later import of utils still uses wrapped httpx."""
+    n = 0
+    for mod in tuple(sys.modules.values()):
+        live = getattr(mod, "fetch_raw_content", None)
+        if not callable(live) or getattr(live, "_lgcov_page_stub", False):
+            continue
+        live_fn = live
+
+        def wrapped(
+            url: str,
+            *args: object,
+            orig: object = live_fn,
+            **kwargs: object,
+        ) -> object:
+            if not callable(orig):
+                raise TypeError("fetch_raw_content is not callable")
+            return orig(url, *args, **kwargs)
+
+        setattr(wrapped, "_lgcov_page_stub", True)  # noqa: B010
+        setattr(mod, "fetch_raw_content", wrapped)  # noqa: B010
+        n += 1
+    return n
+
+
+def install_page_pin() -> None:
+    wrap_httpx_client()
+    wrap_fetch_raw_content()
