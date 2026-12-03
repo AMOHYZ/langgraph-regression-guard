@@ -571,6 +571,10 @@ class Result:
     noise: tuple[tuple[str, NoiseCheck], ...] = ()  # T211: each repeated node's evidence, sorted
     live_probe: tuple[tuple[str, NoiseCheck], ...] = ()  # T211: inconclusive-only live probe
     search_misses: tuple[str, ...] = ()  # T101-B: DuckDuckGo queries recorded live on #81
+    invalid: tuple[str, ...] = ()  # T291: G1/G3 (and later G6) — not scored
+    grounding: str = ""  # "not checked" / "not re-checked (saved runs)" / ""
+    recorded_empty: int = 0
+    recorded_total: int = 0
 
     @property
     def pending(self) -> bool:
@@ -581,6 +585,7 @@ class Result:
     def ok(self) -> bool:
         return (
             not self.error
+            and not self.invalid
             and not (self.root.fp or self.root.fn)
             and not (self.propagated.fp or self.propagated.fn)
         )
@@ -593,8 +598,12 @@ def pending_result(b: Benchmark) -> Result:
     return Result(b.name, (), (), zero, zero, 0.0, *expected, b.hard_cases, b.notes, "", b.status)
 
 
+def _unscored(r: Result) -> bool:
+    return bool(r.error or r.pending or r.invalid)
+
+
 def _scored(results: Sequence[Result]) -> list[Result]:
-    return [r for r in results if not r.error and not r.pending]
+    return [r for r in results if not _unscored(r)]
 
 
 def micro(results: Sequence[Result], which: Labels) -> Score:
@@ -628,6 +637,8 @@ def _status(r: Result) -> str:
         return "📝 labels reviewed, not run"
     if r.pending:
         return "⏳ pending review"
+    if r.invalid:
+        return "❌ INVALID"
     if r.error:
         return f"❌ run error: {r.error}"
     if r.ok:
@@ -646,12 +657,33 @@ def render_markdown(results: Sequence[Result], command: str, date: str, source: 
         "head, and compares lgcov's labels with hand-written ones"
         + (f": {source}" if source else "")
         + ". Precision / recall / F1:",
+    ]
+    invalid_rows = [r for r in results if r.invalid]
+    if invalid_rows:
+        n = len(invalid_rows)
+        lines += [
+            "",
+            "## INVALID",
+            "",
+            f"{n} row{'s' if n != 1 else ''} INVALID (not scored):",
+            "",
+        ]
+        lines += [f"- `{r.name}`: {'; '.join(r.invalid)}" for r in invalid_rows]
+    g_lines: list[str] = []
+    for r in results:
+        if r.grounding:
+            g_lines.append(f"- `{r.name}`: grounding: {r.grounding}")
+        if r.recorded_total:
+            g_lines.append(f"- `{r.name}`: recorded-empty {r.recorded_empty} of {r.recorded_total}")
+    if g_lines:
+        lines += ["", "## Grounding", "", *g_lines]
+    lines += [
         "",
         "| benchmark | root | propagated | found root | expected root | time | |",
         "|---|---|---|---|---|---|---|",
     ]
     for r in results:
-        if r.pending or r.error:  # not scored: an errored row's zero Score would read as 1.00
+        if _unscored(r):  # not scored: an errored row's zero Score would read as 1.00
             lines.append(f"| {r.name} | — | — | — | {_nodes(r.expected_root)} | — | {_status(r)} |")
             continue
         lines.append(
@@ -683,7 +715,7 @@ def render_markdown(results: Sequence[Result], command: str, date: str, source: 
             f"📝 {reviewed} with labels reviewed, not yet runnable: listed, not run, and left out"
             " of micro and macro.",
         ]
-    gaps = [r for r in results if not r.ok and not r.pending]
+    gaps = [r for r in results if not r.ok and not r.pending and not r.invalid]
     if gaps:
         lines += ["", "## Known gaps", ""]
         for r in gaps:
@@ -760,6 +792,10 @@ def results_json(results: Sequence[Result]) -> str:
                 "noise": {n: {**asdict(c), "verdict": c.verdict} for n, c in r.noise},
                 "live_probe": {n: {**asdict(c), "verdict": c.verdict} for n, c in r.live_probe},
                 "search_misses": list(r.search_misses),
+                "invalid": list(r.invalid),
+                "grounding": r.grounding,
+                "recorded_empty": r.recorded_empty,
+                "recorded_total": r.recorded_total,
             }
             for r in results
         ],

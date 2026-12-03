@@ -244,7 +244,7 @@ def test_missing_query_fails_closed_and_does_not_call_live(tmp_path: Path) -> No
         search("capital of France")
     assert "capital of France" in str(caught.value)
     assert calls == []
-    assert store.session_misses == ()
+    assert store.session_misses == ("capital of France",)
     assert store.payload("capital of France") is None
 
 

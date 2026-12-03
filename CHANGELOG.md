@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **T291 INVALID pinned bench rows (PR 1).** Search-pin rows (`local-deep-researcher-81` today) are left out of scores when replay is ungrounded: **G1** a fixture miss (ledger survives a subprocess even if the agent `except Exception`s and continues), **G3** any live `DDGS()` construction with `LGCOV_SEARCH_RECORD` unset. Unpinned rows are not checked (`grounding: not checked`) and keep today's scores. `--keep-runs` writes `grounding.json` (misses, live constructions; page hashes empty until G6). `--from-runs` INVALIDs when that file shows a problem, and scores committed hashed runs that have no file with `grounding: not re-checked (saved runs)`. Exit 2 after every row finishes if any row is INVALID. Recorded empty `[]` in `by_query` is grounded (G4 dropped). G6 page hashes and (B) hash-compare of full-page fetches are not in this PR.
 - **T290 LDR-81 search fixture pin.** Test pins committed `tests/fixtures/search/local-deep-researcher-81.json` (`by_query` n=7, sha256 `4b40ba2b…`, fail-closed on miss). Fixture `misses` is last-writer record-mode metadata (3 live-fetched queries), not unresolved-at-replay.
 - **ReplayGate comparison (T283).** `docs/why-us.md` adds a table against ReplayGate 0.1.0 (declared `change.json`, DAG-only, declared deps, published miss rates).
 - **Experimental (T195).** A judge FAIL counts toward the KPI only when the fail reason is lexically grounded in the report and notes; otherwise the sample is `needs_human`, never a pass. Jev choice payload unchanged.

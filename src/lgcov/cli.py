@@ -265,7 +265,19 @@ from lgcov.sampling import (
     render_kpi_table,
     worse_case_lines,
 )
-from lgcov.search_stub import LDR81, default_fixture, read_misses
+from lgcov.search_stub import (
+    LDR81,
+    SearchGrounding,
+    default_fixture,
+    invalid_reasons,
+    read_grounding,
+    read_live,
+    read_misses,
+    record_enabled,
+    recorded_empty_counts,
+    should_pin,
+    write_grounding,
+)
 from lgcov.slices import Group, group_kpis, groups_exit, render_groups
 from lgcov.snapshot import Edge, GraphSnapshot, snapshot_from_compiled
 from lgcov.synthetic import (
@@ -3830,15 +3842,16 @@ class _CantImport(_SideFailed):
     """T166: one side of a benchmark couldn't load its graph, so nothing was run for it."""
 
 
-def _ldr81_search_env(b: Benchmark, misses: Path) -> dict[str, str]:
+def _ldr81_search_env(b: Benchmark, folder: Path) -> dict[str, str]:
     """Pin DuckDuckGo for this row. Replay the fixture; live-on-miss needs LGCOV_SEARCH_RECORD."""
-    if b.name != LDR81:
+    if not should_pin(b.name):
         return {}
     fixture = Path(os.environ.get("LGCOV_SEARCH_FIXTURE") or default_fixture())
     return {
         "LGCOV_SEARCH_STUB": LDR81,
         "LGCOV_SEARCH_FIXTURE": str(fixture.resolve()),
-        "LGCOV_SEARCH_MISSES": str(misses.resolve()),
+        "LGCOV_SEARCH_MISSES": str((folder / "search-misses.jsonl").resolve()),
+        "LGCOV_SEARCH_LIVE": str((folder / "search-live.jsonl").resolve()),
         "LGCOV_OLLAMA_SEED": os.environ.get("LGCOV_OLLAMA_SEED", "0"),
     }
 
@@ -3886,6 +3899,50 @@ def _error_row(b: Benchmark, error: str, seconds: float) -> Result:
         b.hard_cases,
         b.notes,
         error=error,
+    )
+
+
+def _pin_counts(b: Benchmark) -> tuple[int, int]:
+    if not should_pin(b.name):
+        return 0, 0
+    fixture = Path(os.environ.get("LGCOV_SEARCH_FIXTURE") or default_fixture())
+    return recorded_empty_counts(fixture)
+
+
+def _with_grounding(
+    b: Benchmark,
+    row: Result | None,
+    grounding: SearchGrounding,
+    seconds: float,
+    *,
+    note: str = "",
+    error: str = "",
+    recording: bool | None = None,
+) -> Result:
+    if not should_pin(b.name):
+        base = row or _error_row(b, error, seconds)
+        return replace(base, grounding="not checked", search_misses=grounding.misses)
+    live_ok = record_enabled() if recording is None else recording
+    reasons = invalid_reasons(
+        misses=grounding.misses,
+        live_constructions=grounding.live_constructions,
+        recording=live_ok,
+    )
+    if reasons:
+        base = _error_row(b, "", seconds)
+    elif error:
+        base = _error_row(b, error, seconds)
+    elif row is None:
+        base = _error_row(b, "bench produced no row", seconds)
+    else:
+        base = row
+    return replace(
+        base,
+        invalid=reasons,
+        search_misses=grounding.misses,
+        grounding=note,
+        recorded_empty=grounding.recorded_empty,
+        recorded_total=grounding.recorded_total,
     )
 
 
@@ -3945,22 +4002,22 @@ def _bench_one(
     start = perf_counter()
     worktrees: list[Path] = []
     base_files: dict[Path, str | None] = {}  # T242: base's, as base's own process wrote them
-    misses: tuple[str, ...] = ()
     pinned_keys: dict[str, str | None] = {}
     row: Result | None = None
+    side_error = ""
     try:
         with tempfile.TemporaryDirectory() as tmp:
+            here = Path(tmp) if keep is None else keep / b.name
+            here.mkdir(parents=True, exist_ok=True)
             try:
                 base_target, head_target, worktrees = _bench_sides(b, Path(tmp))
                 base_root, head_root = Path(tmp) / "base", Path(tmp) / "head"
                 cases, drifted = Path(tmp) / "cases", Path(tmp) / "drifted"
                 probed = Path(tmp) / "probes"
-                here = Path(tmp) if keep is None else keep / b.name
                 saved, fresh = here / "base.json", here / "head.json"
                 base_names, head_names = (here / name for name in _NODES)
                 cases.write_text(json.dumps(list(b.cases)), encoding="utf-8")
-                misses_file = (keep or Path(tmp)) / "search-misses.jsonl"
-                pinned = _ldr81_search_env(b, misses_file)
+                pinned = _ldr81_search_env(b, here)
                 pinned_keys = {k: os.environ.get(k) for k in pinned}
                 os.environ.update(pinned)
                 _run_side(b, "head", head_root, "check", head_target)
@@ -3997,7 +4054,8 @@ def _bench_one(
                     sides = {"base": (base_root, base_target), "head": (head_root, head_target)}
                     probed_live = _repeats(b, Path(tmp), sides, saved, unsure, LIVE_PROBE_N, runs)
                     row = apply_live_probe(row, probed_live)
-                misses = read_misses(misses_file)
+            except _SideFailed as exc:  # a node crashed, say: a row, not a crash
+                side_error = str(exc)[:200]
             finally:
                 for key, previous in pinned_keys.items():
                     if previous is None:
@@ -4008,17 +4066,22 @@ def _bench_one(
                 for worktree in worktrees:
                     remove = ["git", "-C", str(worktree), "worktree", "remove", "--force", "."]
                     subprocess.run(remove, check=False, capture_output=True)
+            empty, total = _pin_counts(b)
+            grounding = SearchGrounding(
+                read_misses(here / "search-misses.jsonl"),
+                read_live(here / "search-live.jsonl"),
+                empty,
+                total,
+            )
+            if keep is not None and should_pin(b.name):
+                write_grounding(here / "grounding.json", grounding)
+            return _with_grounding(b, row, grounding, perf_counter() - start, error=side_error)
     except _CantImport:
         raise  # the command's to report: it changes the exit code
-    except _SideFailed as exc:  # a node crashed, say: a row, not a crash
-        return _error_row(b, str(exc)[:200], perf_counter() - start)
     except Exception as exc:  # git can raise anything too
         failed = getattr(exc, "stderr", "") or str(exc)
         error = f"{type(exc).__name__}: {str(failed).strip()[:200]}"
         return _error_row(b, error, perf_counter() - start)
-    if row is None:
-        return _error_row(b, "bench produced no row", perf_counter() - start)
-    return replace(row, search_misses=misses)
 
 
 def _bench_saved(b: Benchmark, folder: Path) -> Result:
@@ -4038,7 +4101,28 @@ def _bench_saved(b: Benchmark, folder: Path) -> Result:
     ]
     graphs = (base_nodes, head_nodes)
     row = _labelled(b, (runs, fresh), drifts, {}, perf_counter() - start, graphs=graphs)
-    return replace(row, search_misses=read_misses(folder / "search-misses.jsonl"))
+    misses = read_misses(folder / b.name / "search-misses.jsonl") or read_misses(
+        folder / "search-misses.jsonl"
+    )
+    empty, total = _pin_counts(b)
+    saved = read_grounding(folder / b.name / "grounding.json")
+    if saved is None:
+        note = "not re-checked (saved runs)" if should_pin(b.name) else "not checked"
+        return _with_grounding(
+            b,
+            row,
+            SearchGrounding(misses, 0, empty, total),
+            perf_counter() - start,
+            note=note,
+        )
+    grounding = SearchGrounding(
+        saved.misses or misses,
+        saved.live_constructions,
+        saved.recorded_empty or empty,
+        saved.recorded_total or total,
+        saved.page_hashes,
+    )
+    return _with_grounding(b, row, grounding, perf_counter() - start, recording=False)
 
 
 def _labelled(
@@ -4343,7 +4427,8 @@ def _bench_synthetic(out: Path, results: Path, *, held_out: bool = False) -> int
 def _bench_cmd(argv: list[str]) -> int:
     """T101a: lgcov's root / propagated labels against hand-written ones, one benchmark file
     each. A report, not a gate: it exits 0 whatever the scores. T166: it exits 2 if a side's
-    graph can't be imported, after the other benchmarks have run and the report is written."""
+    graph can't be imported, after the other benchmarks have run and the report is written.
+    T291: it also exits 2 after every row has finished when any pinned row is INVALID."""
     ap = argparse.ArgumentParser(prog="lgcov bench")
     ap.add_argument("dir", nargs="?", help="benchmark files (*.yaml); default docs/benchmark")
     ap.add_argument("--only", action="append", default=[], help="run this one (file name)")
@@ -4499,6 +4584,8 @@ def _bench_cmd(argv: list[str]) -> int:
     print(md, end="")
     if keep is not None:
         print(f"lgcov bench: runs kept in {keep}", file=sys.stderr)
+    if any(r.invalid for r in results):
+        return EXIT_ERROR
     return code
 
 
