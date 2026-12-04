@@ -34,6 +34,7 @@ from lgcov.cli import (
     _import_file,
     _l2_judge,
     _labelled,
+    _ldr81_search_env,
     _lgcov_root,
     _load_graph,
     _node_labels,
@@ -4333,3 +4334,12 @@ def test_one_lgcov_run_takes_each_node_s_fingerprint_once(tmp_path: Path, counte
     (tmp_path / "calls.log").unlink()
     assert main(["replay", "--config", str(cfg)]) == 0
     assert not (tmp_path / "calls.log").exists()  # every case served: the node never ran
+
+
+def test_ldr81_bench_clears_the_shared_page_ledger(tmp_path: Path) -> None:
+    """T291 G6: an exported LGCOV_PAGE_HASHES would send both sides to one ledger, leave the
+    per-side ones empty and so skip the page check; the pinned row clears it."""
+    bench = Benchmark(
+        "local-deep-researcher-81", "g.py:g", ({},), frozenset(), frozenset(), tmp_path
+    )
+    assert _ldr81_search_env(bench, tmp_path)["LGCOV_PAGE_HASHES"] == ""

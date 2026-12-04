@@ -20,6 +20,7 @@ PAGE_RECORD_ENV = "LGCOV_PAGE_RECORD"
 PAGE_FIXTURE_ENV = "LGCOV_PAGE_FIXTURE"
 PAGE_HASHES_ENV = "LGCOV_PAGE_HASHES"
 BENCH_SIDE_ENV = "LGCOV_BENCH_SIDE"
+CHANGED = -1  # a side's ledger saw this URL answer differently across its own fetches
 
 
 @dataclass(frozen=True)
@@ -92,6 +93,12 @@ def load_page_fixture(path: Path | None = None) -> dict[str, PageFetch]:
     return dict(parse_fetches(by_url))
 
 
+def status_0_counts(path: Path | None = None) -> tuple[int, int]:
+    """Pinned pages whose fetch raised when recorded (status 0), and all pinned pages."""
+    pinned = load_page_fixture(path)
+    return sum(1 for f in pinned.values() if f.status == 0), len(pinned)
+
+
 def append_page_ledger(path: Path, url: str, fetch: PageFetch) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as fh:
@@ -111,7 +118,7 @@ def read_page_ledger(path: Path) -> dict[str, PageFetch]:
         url = raw.get("url")
         fetch = parse_fetch(raw)
         if isinstance(url, str) and fetch is not None:
-            found[url] = fetch
+            found[url] = fetch if found.get(url, fetch) == fetch else PageFetch(CHANGED)
     return found
 
 
@@ -172,8 +179,9 @@ def invalid_page_reasons(
     fixture: Mapping[str, PageFetch] | None,
     recording: bool,
 ) -> tuple[str, ...]:
-    if recording:
-        return ()
+    """Drift within a side or between the sides counts even while recording; the fixture is
+    only checked on replay. A page one side alone fetched (head searched differently) is
+    checked against the fixture, not against the other side."""
     reasons: list[str] = []
     seen: set[str] = set()
 
@@ -182,19 +190,23 @@ def invalid_page_reasons(
             seen.add(reason)
             reasons.append(reason)
 
-    for url in sorted(set(base) | set(head)):
-        left, right = base.get(url), head.get(url)
-        if left is None or right is None:
-            add(f"G6: page URL unknown to the other side: `{url}`")
+    sides = (("base", base), ("head", head))
+    for side, fetches in sides:
+        for url, fetch in fetches.items():
+            if fetch.status == CHANGED:
+                add(f"G6: page result changed within the {side} side `{url}`")
+    for url in sorted(set(base) & set(head)):
+        left, right = base[url], head[url]
+        if CHANGED in (left.status, right.status):
             continue
         if left.status != right.status:
             add(f"G6: page status drifted `{url}`: {left.status} vs {right.status}")
             continue
         if not _status_only(left.status) and left.sha256 != right.sha256:
             add(f"G6: page hash drifted `{url}`")
-    if fixture is not None:
-        observed = {**dict(base), **dict(head)}
-        for url, fetch in observed.items():
+    if fixture is not None and not recording:
+        observed = [(u, f) for _, fs in sides for u, f in fs.items() if f.status != CHANGED]
+        for url, fetch in observed:
             recorded = fixture.get(url)
             if recorded is None:
                 add(f"G6: page URL not in the fixture: `{url}`")
@@ -235,7 +247,11 @@ def _wrap_client_class(live: type[object]) -> type[object]:
             getter = getattr(self._inner, "get", None)
             if not callable(getter):
                 raise TypeError("httpx.Client has no callable get()")
-            response = getter(url, *args, **kwargs)
+            try:
+                response = getter(url, *args, **kwargs)
+            except Exception:
+                observe_response(str(url), None)  # a timeout or DNS failure counts as status 0
+                raise
             observe_response(str(url), response)
             return response
 

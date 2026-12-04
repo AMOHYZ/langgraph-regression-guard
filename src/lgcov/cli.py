@@ -223,10 +223,12 @@ from lgcov.normalize import normalize
 from lgcov.page_stub import (
     BENCH_SIDE_ENV,
     PAGE_FIXTURE_ENV,
+    PAGE_HASHES_ENV,
     default_page_fixture,
     load_page_fixture,
     page_record_enabled,
     read_page_ledger,
+    status_0_counts,
 )
 from lgcov.pools import (
     DEFAULT_GATE,
@@ -3863,6 +3865,7 @@ def _ldr81_search_env(b: Benchmark, folder: Path) -> dict[str, str]:
         "LGCOV_SEARCH_LIVE": str((folder / "search-live.jsonl").resolve()),
         "LGCOV_OLLAMA_SEED": os.environ.get("LGCOV_OLLAMA_SEED", "0"),
         PAGE_FIXTURE_ENV: str(pages.resolve()),
+        PAGE_HASHES_ENV: "",  # set, it would send both sides to one ledger and skip G6
         "LGCOV_PAGE_HASHES_BASE": str((folder / "page-hashes-base.jsonl").resolve()),
         "LGCOV_PAGE_HASHES_HEAD": str((folder / "page-hashes-head.jsonl").resolve()),
     }
@@ -3921,6 +3924,10 @@ def _pin_counts(b: Benchmark) -> tuple[int, int]:
     return recorded_empty_counts(fixture)
 
 
+def _page_counts(b: Benchmark) -> tuple[int, int]:
+    return status_0_counts() if should_pin(b.name) else (0, 0)
+
+
 def _with_grounding(
     b: Benchmark,
     row: Result | None,
@@ -3965,6 +3972,8 @@ def _with_grounding(
         grounding=note,
         recorded_empty=grounding.recorded_empty,
         recorded_total=grounding.recorded_total,
+        pages_status_0=grounding.pages_status_0,
+        pages_total=grounding.pages_total,
     )
 
 
@@ -4039,6 +4048,9 @@ def _bench_one(
                 base_names, head_names = (here / name for name in _NODES)
                 cases.write_text(json.dumps(list(b.cases)), encoding="utf-8")
                 pinned = _ldr81_search_env(b, here)
+                ledgers = ("page-hashes-base.jsonl", "page-hashes-head.jsonl")
+                for ledger in (*ledgers, "search-misses.jsonl", "search-live.jsonl"):
+                    (here / ledger).unlink(missing_ok=True)  # left by a run that failed early
                 pinned_keys = {k: os.environ.get(k) for k in pinned}
                 os.environ.update(pinned)
                 _run_side(b, "head", head_root, "check", head_target)
@@ -4101,6 +4113,7 @@ def _bench_one(
                 tuple(pages.items()),
                 tuple(pages_base.items()),
                 tuple(pages_head.items()),
+                *_page_counts(b),
             )
             if keep is not None and should_pin(b.name):
                 write_grounding(here / "grounding.json", grounding)
@@ -4134,13 +4147,14 @@ def _bench_saved(b: Benchmark, folder: Path) -> Result:
         folder / "search-misses.jsonl"
     )
     empty, total = _pin_counts(b)
+    zero, pinned = _page_counts(b)
     saved = read_grounding(folder / b.name / "grounding.json")
     if saved is None:
         note = "not re-checked (saved runs)" if should_pin(b.name) else "not checked"
         return _with_grounding(
             b,
             row,
-            SearchGrounding(misses, 0, empty, total),
+            SearchGrounding(misses, 0, empty, total, (), (), (), zero, pinned),
             perf_counter() - start,
             note=note,
         )
@@ -4152,6 +4166,8 @@ def _bench_saved(b: Benchmark, folder: Path) -> Result:
         saved.page_hashes,
         saved.page_hashes_base,
         saved.page_hashes_head,
+        saved.pages_status_0 or zero,
+        saved.pages_total or pinned,
     )
     return _with_grounding(b, row, grounding, perf_counter() - start, recording=False)
 

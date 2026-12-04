@@ -9,12 +9,16 @@ from pathlib import Path
 import pytest
 
 from lgcov.page_stub import (
+    CHANGED,
     PageFetch,
+    append_page_ledger,
     default_page_fixture,
     invalid_page_reasons,
     observe_response,
     page_record_enabled,
     read_page_ledger,
+    status_0_counts,
+    wrap_httpx_client,
 )
 from lgcov.search_stub import invalid_reasons
 
@@ -60,11 +64,82 @@ def test_unknown_url_is_invalid_g6() -> None:
     assert any("G6" in r and PAGE in r for r in reasons)
 
 
-def test_url_only_on_one_side_is_invalid_g6() -> None:
+def test_url_only_on_one_side_matching_fixture_is_valid() -> None:
+    # A changed head searches differently, so it fetches pages base never sees (5 on #81's
+    # 3 Dec replay). The fixture still pins them; only pages both sides fetched are compared.
     fetch = PageFetch(200, _sha(b"only-base"))
     fixture = {PAGE: fetch}
     reasons = invalid_page_reasons(base={PAGE: fetch}, head={}, fixture=fixture, recording=False)
+    assert reasons == ()
+
+
+def test_url_only_on_one_side_unlike_fixture_is_invalid_g6() -> None:
+    fixture = {PAGE: PageFetch(200, _sha(b"seed"))}
+    reasons = invalid_page_reasons(
+        base={}, head={PAGE: PageFetch(403)}, fixture=fixture, recording=False
+    )
     assert any("G6" in r and PAGE in r for r in reasons)
+
+
+def test_recording_still_reports_drift_between_sides() -> None:
+    base = {PAGE: PageFetch(200, _sha(b"seed"))}
+    reasons = invalid_page_reasons(
+        base=base, head={PAGE: PageFetch(403)}, fixture={}, recording=True
+    )
+    assert any("G6" in r and PAGE in r for r in reasons)
+
+
+def test_recording_skips_the_fixture_check() -> None:
+    fetch = PageFetch(200, _sha(b"new"))
+    observed = {PAGE: fetch}
+    assert invalid_page_reasons(base=observed, head=observed, fixture={}, recording=True) == ()
+
+
+def test_fetch_that_raises_is_recorded_as_status_0(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import httpx
+
+    ledger = tmp_path / "pages.jsonl"
+    monkeypatch.setenv("LGCOV_PAGE_HASHES", str(ledger))
+    monkeypatch.delenv("LGCOV_PAGE_RECORD", raising=False)
+
+    class _Timeout:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def get(self, url: str) -> object:
+            raise httpx.ConnectTimeout("timed out")
+
+    monkeypatch.setattr(httpx, "Client", _Timeout)
+    wrap_httpx_client()
+    with pytest.raises(httpx.ConnectTimeout):
+        httpx.Client().get(PAGE)
+    assert read_page_ledger(ledger) == {PAGE: PageFetch(0)}
+
+
+def test_seed_200_replay_timeout_is_invalid_g6() -> None:
+    timed_out = {PAGE: PageFetch(0)}
+    fixture = {PAGE: PageFetch(200, _sha(b"seed"))}
+    reasons = invalid_page_reasons(base=timed_out, head=timed_out, fixture=fixture, recording=False)
+    assert any("G6" in r and PAGE in r for r in reasons)
+
+
+def test_ledger_marks_a_page_whose_result_changed_within_one_side(tmp_path: Path) -> None:
+    ledger = tmp_path / "pages.jsonl"
+    ok = PageFetch(200, _sha(b"ok"))
+    append_page_ledger(ledger, PAGE, ok)
+    append_page_ledger(ledger, PAGE, ok)
+    assert read_page_ledger(ledger) == {PAGE: ok}
+    append_page_ledger(ledger, PAGE, PageFetch(403))
+    append_page_ledger(ledger, PAGE, ok)  # the last result alone would hide the 403
+    base = read_page_ledger(ledger)
+    assert base == {PAGE: PageFetch(CHANGED)}
+    for recording in (False, True):
+        reasons = invalid_page_reasons(
+            base=base, head={PAGE: ok}, fixture={PAGE: ok}, recording=recording
+        )
+        assert any("within the base side" in r and PAGE in r for r in reasons)
 
 
 def test_matching_403_is_valid() -> None:
@@ -120,3 +195,15 @@ def test_page_record_env_is_independent_of_search_record(
     assert page_record_enabled() is False
     monkeypatch.setenv("LGCOV_PAGE_RECORD", "1")
     assert page_record_enabled() is True
+
+
+def test_status_0_counts_pinned_pages(tmp_path: Path) -> None:
+    path = tmp_path / "pages.json"
+    assert status_0_counts(path) == (0, 0)
+    by_url = {
+        "https://a.invalid/": {"status": 0},
+        "https://b.invalid/": {"status": 200, "sha256": _sha(b"b")},
+        "https://c.invalid/": {"status": 403},
+    }
+    path.write_text(json.dumps({"by_url": by_url}), encoding="utf-8")
+    assert status_0_counts(path) == (1, 3)

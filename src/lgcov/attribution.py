@@ -575,6 +575,8 @@ class Result:
     grounding: str = ""  # "not checked" / "not re-checked (saved runs)" / ""
     recorded_empty: int = 0
     recorded_total: int = 0
+    pages_status_0: int = 0  # T291: pinned pages recorded as status 0 (reported only)
+    pages_total: int = 0
 
     @property
     def pending(self) -> bool:
@@ -673,8 +675,13 @@ def render_markdown(results: Sequence[Result], command: str, date: str, source: 
     for r in results:
         if r.grounding:
             g_lines.append(f"- `{r.name}`: grounding: {r.grounding}")
+        counts: list[str] = []
         if r.recorded_total:
-            g_lines.append(f"- `{r.name}`: recorded-empty {r.recorded_empty} of {r.recorded_total}")
+            counts.append(f"recorded-empty {r.recorded_empty} of {r.recorded_total}")
+        if r.pages_total:
+            counts.append(f"pinned pages with status 0: {r.pages_status_0} of {r.pages_total}")
+        if counts:
+            g_lines.append(f"- `{r.name}`: {'; '.join(counts)}")
     if g_lines:
         lines += ["", "## Grounding", "", *g_lines]
     lines += [
@@ -796,6 +803,8 @@ def results_json(results: Sequence[Result]) -> str:
                 "grounding": r.grounding,
                 "recorded_empty": r.recorded_empty,
                 "recorded_total": r.recorded_total,
+                "pages_status_0": r.pages_status_0,
+                "pages_total": r.pages_total,
             }
             for r in results
         ],
