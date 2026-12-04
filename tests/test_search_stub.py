@@ -17,14 +17,17 @@ from lgcov.cli import _load_graph
 from lgcov.search_stub import (
     LDR81,
     RECORD_ENV,
+    SearchGrounding,
     SearchStore,
     SearchStubClosed,
     default_fixture,
     install_ldr81_search,
     maybe_install_from_env,
     pin_search,
+    read_grounding,
     should_pin,
     wrap_search,
+    write_grounding,
 )
 
 GRAPH_PY = """\
@@ -363,3 +366,12 @@ def test_bench_side_installs_the_search_stub_before_load_graph() -> None:
     assert install != -1
     assert load != -1
     assert install < load
+
+
+def test_grounding_json_keeps_the_status_0_page_count(tmp_path: Path) -> None:
+    path = tmp_path / "grounding.json"
+    write_grounding(path, SearchGrounding(pages_status_0=1, pages_total=3))
+    raw: object = json.loads(path.read_text(encoding="utf-8"))
+    assert isinstance(raw, dict) and (raw["pages_status_0"], raw["pages_total"]) == (1, 3)
+    saved = read_grounding(path)
+    assert saved is not None and (saved.pages_status_0, saved.pages_total) == (1, 3)

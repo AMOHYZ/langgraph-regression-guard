@@ -325,6 +325,8 @@ class SearchGrounding:
     page_hashes: tuple[tuple[str, PageFetch], ...] = ()
     page_hashes_base: tuple[tuple[str, PageFetch], ...] = ()
     page_hashes_head: tuple[tuple[str, PageFetch], ...] = ()
+    pages_status_0: int = 0  # reported only: pinned pages whose fetch raised when recorded
+    pages_total: int = 0
 
 
 def write_grounding(path: Path, grounding: SearchGrounding) -> None:
@@ -337,6 +339,8 @@ def write_grounding(path: Path, grounding: SearchGrounding) -> None:
         "page_hashes": fetches_json(grounding.page_hashes),
         "page_hashes_base": fetches_json(grounding.page_hashes_base),
         "page_hashes_head": fetches_json(grounding.page_hashes_head),
+        "pages_status_0": grounding.pages_status_0,
+        "pages_total": grounding.pages_total,
     }
     partial = path.with_name(f"{path.name}.partial")
     partial.write_text(json.dumps(body, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -360,7 +364,12 @@ def read_grounding(path: Path) -> SearchGrounding | None:
     hashes = parse_fetches(raw.get("page_hashes", {}))
     hashes_base = parse_fetches(raw.get("page_hashes_base", {}))
     hashes_head = parse_fetches(raw.get("page_hashes_head", {}))
-    return SearchGrounding(_unique(misses), live, empty, total, hashes, hashes_base, hashes_head)
+    zero_raw, pinned_raw = raw.get("pages_status_0", 0), raw.get("pages_total", 0)
+    zero = zero_raw if isinstance(zero_raw, int) and not isinstance(zero_raw, bool) else 0
+    pinned = pinned_raw if isinstance(pinned_raw, int) and not isinstance(pinned_raw, bool) else 0
+    return SearchGrounding(
+        _unique(misses), live, empty, total, hashes, hashes_base, hashes_head, zero, pinned
+    )
 
 
 def invalid_reasons(

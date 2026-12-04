@@ -445,6 +445,46 @@ def test_matching_403_page_is_valid_and_scores_unchanged(
     assert "G6" not in md
 
 
+@pytest.mark.slow
+def test_reused_keep_folder_starts_with_empty_page_ledgers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T291 G6: a run that failed before base.json keeps its ledger; the next run in that
+    folder must not read the old fetch as the page changing within its own side."""
+    fixture = {"by_url": {PAGE_URL: {"status": 403}}}
+    folder = _page_row(tmp_path, monkeypatch, fixture, "403")
+    keep = tmp_path / "kept"
+    (keep / LDR81).mkdir(parents=True)
+    old = {"url": PAGE_URL, "status": 200, "sha256": "0" * 64}
+    (keep / LDR81 / "page-hashes-base.jsonl").write_text(json.dumps(old) + "\n", encoding="utf-8")
+    code, results, md = _bench(tmp_path, str(folder), "--live", "--keep-runs", str(keep))
+    assert _rows(results)[LDR81]["invalid"] == []
+    assert code == 0
+    assert "G6" not in md
+
+
+@pytest.mark.slow
+def test_reused_keep_folder_starts_with_no_search_misses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T291: a run that failed early keeps its search-miss ledger; the next clean run in that
+    folder must not read it as G1. The row also reports pinned pages with status 0."""
+    down = "https://example.invalid/down"
+    fixture = {"by_url": {PAGE_URL: {"status": 403}, down: {"status": 0}}}
+    folder = _page_row(tmp_path, monkeypatch, fixture, "403")
+    here = tmp_path / "kept" / LDR81
+    here.mkdir(parents=True)
+    (here / "search-misses.jsonl").write_text(json.dumps(["left over"]) + "\n", encoding="utf-8")
+    code, results, md = _bench(tmp_path, str(folder), "--live", "--keep-runs", str(here.parent))
+    row = _rows(results)[LDR81]
+    assert row["invalid"] == []
+    assert code == 0
+    assert (row["pages_status_0"], row["pages_total"]) == (1, 2)
+    assert "pinned pages with status 0: 1 of 2" in md
+    saved: object = json.loads((here / "grounding.json").read_text(encoding="utf-8"))
+    assert isinstance(saved, dict) and (saved["pages_status_0"], saved["pages_total"]) == (1, 2)
+
+
 def test_from_runs_page_hash_mismatch_is_invalid(tmp_path: Path) -> None:
     copied = tmp_path / "runs"
     shutil.copytree(SAVED_RUNS, copied)
