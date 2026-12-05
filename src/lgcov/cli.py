@@ -222,8 +222,10 @@ from lgcov.metrics import (
 from lgcov.normalize import normalize
 from lgcov.page_stub import (
     BENCH_SIDE_ENV,
+    PAGE_CACHE_ENV,
     PAGE_FIXTURE_ENV,
     PAGE_HASHES_ENV,
+    default_page_cache_dir,
     default_page_fixture,
     load_page_fixture,
     page_record_enabled,
@@ -3859,6 +3861,7 @@ def _ldr81_search_env(b: Benchmark, folder: Path) -> dict[str, str]:
         return {}
     fixture = Path(os.environ.get("LGCOV_SEARCH_FIXTURE") or default_fixture())
     pages = Path(os.environ.get(PAGE_FIXTURE_ENV) or default_page_fixture())
+    cache = Path(os.environ.get(PAGE_CACHE_ENV) or default_page_cache_dir())
     return {
         "LGCOV_SEARCH_STUB": LDR81,
         "LGCOV_SEARCH_FIXTURE": str(fixture.resolve()),
@@ -3866,6 +3869,7 @@ def _ldr81_search_env(b: Benchmark, folder: Path) -> dict[str, str]:
         "LGCOV_SEARCH_LIVE": str((folder / "search-live.jsonl").resolve()),
         "LGCOV_OLLAMA_SEED": os.environ.get("LGCOV_OLLAMA_SEED", "0"),
         PAGE_FIXTURE_ENV: str(pages.resolve()),
+        PAGE_CACHE_ENV: str(cache.resolve()),
         PAGE_HASHES_ENV: "",  # set, it would send both sides to one ledger and skip G6
         "LGCOV_PAGE_HASHES_BASE": str((folder / "page-hashes-base.jsonl").resolve()),
         "LGCOV_PAGE_HASHES_HEAD": str((folder / "page-hashes-head.jsonl").resolve()),

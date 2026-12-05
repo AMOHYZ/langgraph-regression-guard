@@ -10,9 +10,11 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from markdownify import markdownify
 
 from lgcov.attribution import Result, Score, micro, render_markdown, results_json, score
 from lgcov.cli import main
+from lgcov.page_stub import write_page_cache
 from lgcov.search_stub import LDR81, RECORD_ENV, default_fixture
 
 PAGE_RECORD_ENV = "LGCOV_PAGE_RECORD"
@@ -225,9 +227,22 @@ def _page_row(
     (folder / f"{LDR81}.yaml").write_text(PAGE_YAML, encoding="utf-8")
     path = tmp_path / "pages.json"
     path.write_text(json.dumps(page_fixture) + "\n", encoding="utf-8")
+    cache = tmp_path / "page-cache"
+    cache.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("LGCOV_PAGE_FIXTURE", str(path))
+    monkeypatch.setenv("LGCOV_PAGE_CACHE_DIR", str(cache))
     monkeypatch.setenv("LGCOV_PAGE_FAKE", fake)
     return folder
+
+
+def _seed_page_body(tmp_path: Path, url: str, body: str, *, status: int = 200) -> None:
+    class _Resp:
+        status_code = status
+        text = body
+        headers = {"content-type": "text/html; charset=utf-8"}
+        encoding = "utf-8"
+
+    write_page_cache(url, _Resp(), tmp_path / "page-cache")
 
 
 @pytest.mark.slow
@@ -380,17 +395,21 @@ def test_invalid_rows_are_left_out_of_scores_and_print_above_the_table() -> None
 
 
 def _page_sha(body: bytes) -> str:
-    return hashlib.sha256(body).hexdigest()
+    converted = markdownify(body.decode("utf-8"))
+    assert isinstance(converted, str)
+    return hashlib.sha256(converted.encode("utf-8")).hexdigest()
 
 
 @pytest.mark.slow
 def test_mismatched_page_body_invalidates_the_pinned_row(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Replay serves cache; a body whose markdownify hash ≠ the pin is INVALID G6.
     fixture = {
         "by_url": {PAGE_URL: {"status": 200, "sha256": _page_sha(b"head-body")}},
     }
-    folder = _page_row(tmp_path, monkeypatch, fixture, "mismatch")
+    folder = _page_row(tmp_path, monkeypatch, fixture, "stable")
+    _seed_page_body(tmp_path, PAGE_URL, "base-body")
     keep = tmp_path / "kept"
     code, results, md = _bench(tmp_path, str(folder), "--keep-runs", str(keep), "--live")
     row = _rows(results)[LDR81]
@@ -408,6 +427,7 @@ def test_mismatched_page_body_invalidates_the_pinned_row(
     assert "sha256" in entry
     dumped = json.dumps(saved)
     assert "<html" not in dumped and "<!DOCTYPE" not in dumped
+    assert "base-body" not in dumped and "head-body" not in dumped
 
 
 @pytest.mark.slow
@@ -491,6 +511,7 @@ def test_unstable_page_pin_stays_valid_when_live_hash_differs(
 ) -> None:
     fixture = {"by_url": {PAGE_URL: {"status": 200, "reason": "unstable"}}}
     folder = _page_row(tmp_path, monkeypatch, fixture, "mismatch")
+    _seed_page_body(tmp_path, PAGE_URL, "either-body")
     keep = tmp_path / "kept"
     code, results, md = _bench(tmp_path, str(folder), "--keep-runs", str(keep), "--live")
     row = _rows(results)[LDR81]

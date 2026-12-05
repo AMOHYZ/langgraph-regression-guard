@@ -1,12 +1,13 @@
-"""Bench-only full-page fetch hashes for `local-deep-researcher-81` (T291 G6, pick B).
+"""Bench-only full-page fetch hashes for `local-deep-researcher-81` (T291/T292 G6).
 
-Live `httpx.Client.get` / `fetch_raw_content` still hit the network. This records
-`status` and, for 2xx, `sha256` of utf-8 `markdownify(response.text)` (same as
-`ollama_deep_researcher.utils.fetch_raw_content`) *before* the agent swallows a 403.
-Replay fetches live again and compares status/hash against `tests/fixtures/pages/…`;
-it does not serve HTML from the fixture. Wrap `httpx.Client` in `maybe_install_from_env`
-before `_load_graph`. Record mode (`LGCOV_PAGE_RECORD`) fetches each 2xx URL twice; a
-hash disagreement pins `{status, reason: unstable}` with no sha256.
+Record mode (`LGCOV_PAGE_RECORD`) live-fetches (2xx twice for unstable) and stores
+**raw** `response.text` under `.lgcov/page-cache/…` (or `LGCOV_PAGE_CACHE_DIR`), plus a
+sidecar `.meta.json` for status / content-type / encoding / exception type. The committed
+fixture stays hashes-only (`status` + `sha256` / status-only / `reason: unstable`).
+
+Replay (RECORD unset, page stub on) serves from the cache with **zero** live page GETs.
+G6 compares `sha256(markdownify(served_text))` to the pin for hashed 2xx. Wrap
+`httpx.Client` in `maybe_install_from_env` before `_load_graph`.
 """
 
 from __future__ import annotations
@@ -24,9 +25,15 @@ from markdownify import markdownify
 PAGE_RECORD_ENV = "LGCOV_PAGE_RECORD"
 PAGE_FIXTURE_ENV = "LGCOV_PAGE_FIXTURE"
 PAGE_HASHES_ENV = "LGCOV_PAGE_HASHES"
+PAGE_CACHE_ENV = "LGCOV_PAGE_CACHE_DIR"
 BENCH_SIDE_ENV = "LGCOV_BENCH_SIDE"
 CHANGED = -1  # a side's ledger saw this URL answer differently across its own fetches
 UNSTABLE = "unstable"
+_HEADER_KEYS = ("content-type", "content-encoding")
+
+
+class PageStubClosed(RuntimeError):
+    """URL missing from the fixture or body missing from cache outside record mode."""
 
 
 @dataclass(frozen=True)
@@ -48,6 +55,27 @@ def default_page_fixture() -> Path:
         / "pages"
         / "local-deep-researcher-81.json"
     )
+
+
+def default_page_cache_dir() -> Path:
+    return (
+        Path(__file__).resolve().parents[2] / ".lgcov" / "page-cache" / "local-deep-researcher-81"
+    )
+
+
+def page_cache_dir() -> Path:
+    env = os.environ.get(PAGE_CACHE_ENV, "").strip()
+    return Path(env) if env else default_page_cache_dir()
+
+
+def cache_key(url: str) -> str:
+    return hashlib.sha256(url.encode("utf-8")).hexdigest()
+
+
+def cache_paths(url: str, cache: Path | None = None) -> tuple[Path, Path]:
+    root = cache if cache is not None else page_cache_dir()
+    stem = root / cache_key(url)
+    return Path(f"{stem}.html"), Path(f"{stem}.meta.json")
 
 
 def _status_only(status: int) -> bool:
@@ -258,9 +286,151 @@ def invalid_page_reasons(
                 continue
             if _status_only_pin(recorded):
                 continue
+            if fetch.sha256 is None and recorded.sha256 is not None:
+                add(f"G6: page body missing from cache `{url}`")
+                continue
             if not _status_only(fetch.status) and fetch.sha256 != recorded.sha256:
                 add(f"G6: page hash mismatch vs fixture `{url}`")
     return tuple(reasons)
+
+
+def _response_headers(response: object) -> dict[str, str]:
+    headers = getattr(response, "headers", None)
+    if headers is None:
+        return {}
+    out: dict[str, str] = {}
+    for key in _HEADER_KEYS:
+        getter = getattr(headers, "get", None)
+        raw = getter(key) if callable(getter) else None
+        if isinstance(raw, str) and raw:
+            out[key] = raw
+    return out
+
+
+def _response_encoding(response: object) -> str | None:
+    encoding = getattr(response, "encoding", None)
+    return encoding if isinstance(encoding, str) else None
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    partial = path.with_name(f"{path.name}.partial")
+    partial.write_text(text, encoding="utf-8")
+    partial.replace(path)
+
+
+def write_page_cache(url: str, response: object, cache: Path | None = None) -> None:
+    """Persist the first raw `response.text` for `url`. Never overwrite a different body."""
+    text = getattr(response, "text", None)
+    if not isinstance(text, str):
+        return
+    status_raw = getattr(response, "status_code", 0)
+    status = status_raw if isinstance(status_raw, int) and not isinstance(status_raw, bool) else 0
+    html_path, meta_path = cache_paths(url, cache)
+    if html_path.is_file():
+        if html_path.read_text(encoding="utf-8") != text:
+            return  # base/head disagree: leave first body; G6 reports drift
+        if meta_path.is_file():
+            return
+    meta: dict[str, object] = {"status": status, "headers": _response_headers(response)}
+    encoding = _response_encoding(response)
+    if encoding is not None:
+        meta["encoding"] = encoding
+    _atomic_write_text(html_path, text)
+    _atomic_write_text(meta_path, json.dumps(meta, indent=2, sort_keys=True) + "\n")
+
+
+def write_page_cache_error(url: str, exc: BaseException, cache: Path | None = None) -> None:
+    """Record a status-0 failure (exception type only; no body)."""
+    _html_path, meta_path = cache_paths(url, cache)
+    if meta_path.is_file():
+        return
+    mod = type(exc).__module__
+    name = type(exc).__qualname__
+    meta = {"status": 0, "exception": f"{mod}.{name}" if mod else name, "headers": {}}
+    _atomic_write_text(meta_path, json.dumps(meta, indent=2, sort_keys=True) + "\n")
+
+
+def read_page_cache(
+    url: str, cache: Path | None = None
+) -> tuple[str | None, dict[str, object] | None]:
+    html_path, meta_path = cache_paths(url, cache)
+    text = html_path.read_text(encoding="utf-8") if html_path.is_file() else None
+    meta: dict[str, object] | None = None
+    if meta_path.is_file():
+        loaded: object = json.loads(meta_path.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            meta = loaded
+    return text, meta
+
+
+def _resolve_exception(qualname: str) -> type[BaseException]:
+    if "." in qualname:
+        mod_name, _, cls_name = qualname.rpartition(".")
+        try:
+            mod = __import__(mod_name, fromlist=[cls_name])
+        except ImportError:
+            mod = None
+        if mod is not None:
+            cls = getattr(mod, cls_name, None)
+            if isinstance(cls, type) and issubclass(cls, BaseException):
+                return cls
+    try:
+        import httpx
+    except ImportError:
+        return RuntimeError
+    timeout = getattr(httpx, "ConnectTimeout", None)
+    if isinstance(timeout, type) and issubclass(timeout, BaseException):
+        return timeout
+    return RuntimeError
+
+
+def _cached_response(url: str, status: int, text: str, meta: Mapping[str, object] | None) -> object:
+    import httpx
+
+    headers: dict[str, str] = {}
+    if meta is not None:
+        raw = meta.get("headers")
+        if isinstance(raw, dict):
+            headers = {str(k): str(v) for k, v in raw.items() if isinstance(v, str)}
+    request = httpx.Request("GET", url)
+    response = httpx.Response(status, text=text, headers=headers, request=request)
+    if meta is not None:
+        encoding = meta.get("encoding")
+        if isinstance(encoding, str) and encoding:
+            response.encoding = encoding
+    return response
+
+
+def _raise_cached_error(url: str, meta: Mapping[str, object] | None) -> None:
+    name = "httpx.ConnectTimeout"
+    if meta is not None:
+        raw = meta.get("exception")
+        if isinstance(raw, str) and raw.strip():
+            name = raw.strip()
+    observe_response(url, None)
+    raise _resolve_exception(name)(f"cached page failure for {url}")
+
+
+def _replay_get(url: str) -> object:
+    pin = load_page_fixture().get(url)
+    if pin is None:
+        observe_fetch(url, PageFetch(0))
+        raise PageStubClosed(f"INVALID: page URL not in the fixture: {url!r}")
+    text, meta = read_page_cache(url)
+    if pin.status == 0:
+        _raise_cached_error(url, meta)
+    if _status_only_pin(pin):
+        body = text if text is not None else ""
+        response = _cached_response(url, pin.status, body, meta)
+        observe_fetch(url, _fetch_from_response(response))
+        return response
+    if text is None:
+        observe_fetch(url, PageFetch(pin.status))
+        raise PageStubClosed(f"INVALID: page body missing from cache: {url!r}")
+    response = _cached_response(url, pin.status, text, meta)
+    observe_fetch(url, _fetch_from_response(response))
+    return response
 
 
 def _wrap_client_class(live: type[object]) -> type[object]:
@@ -285,16 +455,21 @@ def _wrap_client_class(live: type[object]) -> type[object]:
             return False
 
         def get(self, url: str, *args: object, **kwargs: object) -> object:
+            url_s = str(url)
+            if not page_record_enabled():
+                return _replay_get(url_s)
             getter = getattr(self._inner, "get", None)
             if not callable(getter):
                 raise TypeError("httpx.Client has no callable get()")
             try:
                 response = getter(url, *args, **kwargs)
-            except Exception:
-                observe_response(str(url), None)  # a timeout or DNS failure counts as status 0
+            except Exception as exc:
+                write_page_cache_error(url_s, exc)
+                observe_response(url_s, None)  # a timeout or DNS failure counts as status 0
                 raise
             fetch = _fetch_from_response(response)
-            if page_record_enabled() and fetch.sha256 is not None:
+            write_page_cache(url_s, response)  # first body only; second fetch must not overwrite
+            if fetch.sha256 is not None:
                 try:
                     second = getter(url, *args, **kwargs)
                 except Exception:
@@ -303,7 +478,7 @@ def _wrap_client_class(live: type[object]) -> type[object]:
                     other = _fetch_from_response(second)
                     if other.sha256 != fetch.sha256:
                         fetch = PageFetch(fetch.status, None, UNSTABLE)
-            observe_fetch(str(url), fetch)
+            observe_fetch(url_s, fetch)
             return response
 
         def __getattr__(self, name: str) -> object:

@@ -88,6 +88,9 @@ export SEARCH_API=duckduckgo
 export LGCOV_OLLAMA_SEED=0
 export LGCOV_SEARCH_STUB=local-deep-researcher-81
 export LGCOV_SEARCH_FIXTURE="$ROOT/tests/fixtures/search/local-deep-researcher-81.json"
+# T292 Rung 1e: raw page bodies live under .lgcov/ (gitignored); committed fixture stays hashes-only.
+export LGCOV_PAGE_CACHE_DIR="$ROOT/.lgcov/page-cache/local-deep-researcher-81"
+mkdir -p "$LGCOV_PAGE_CACHE_DIR"
 
 WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/ldr-81-yaml.XXXXXX")"
 cleanup() { rm -rf "$WORKDIR"; }
@@ -168,7 +171,8 @@ print("A/A pass: lgcov named no root", file=sys.stderr)
 PY
 
 echo "Record base+head with --keep-runs --live-probe (status cleared; expected.root/propagated kept)" >&2
-uv run --no-sync lgcov bench "$WORKDIR" --only local-deep-researcher-81 \
+# Page record writes hashes to the fixture and raw HTML into LGCOV_PAGE_CACHE_DIR (first fetch only).
+LGCOV_PAGE_RECORD=1 uv run --no-sync lgcov bench "$WORKDIR" --only local-deep-researcher-81 \
   --live-probe \
   --keep-runs "$RUN_KEEP" \
   --out "$WORKDIR/record.md" --json "$WORKDIR/record.json"

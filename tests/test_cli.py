@@ -4342,4 +4342,7 @@ def test_ldr81_bench_clears_the_shared_page_ledger(tmp_path: Path) -> None:
     bench = Benchmark(
         "local-deep-researcher-81", "g.py:g", ({},), frozenset(), frozenset(), tmp_path
     )
-    assert _ldr81_search_env(bench, tmp_path)["LGCOV_PAGE_HASHES"] == ""
+    env = _ldr81_search_env(bench, tmp_path)
+    assert env["LGCOV_PAGE_HASHES"] == ""
+    assert "LGCOV_PAGE_CACHE_DIR" in env
+    assert env["LGCOV_PAGE_CACHE_DIR"].endswith("local-deep-researcher-81")
