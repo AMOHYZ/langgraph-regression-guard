@@ -16,11 +16,15 @@ import hashlib
 import json
 import os
 import sys
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Never
 
 from markdownify import markdownify
+
+from lgcov.grounding_errors import note_error
 
 PAGE_RECORD_ENV = "LGCOV_PAGE_RECORD"
 PAGE_FIXTURE_ENV = "LGCOV_PAGE_FIXTURE"
@@ -406,7 +410,7 @@ def _cached_response(url: str, status: int, text: str, meta: Mapping[str, object
     return response
 
 
-def _raise_cached_error(url: str, meta: Mapping[str, object] | None) -> None:
+def _raise_cached_error(url: str, meta: Mapping[str, object] | None) -> Never:
     name = "httpx.ConnectTimeout"
     if meta is not None:
         raw = meta.get("exception")
@@ -416,25 +420,33 @@ def _raise_cached_error(url: str, meta: Mapping[str, object] | None) -> None:
     raise _resolve_exception(name)(f"cached page failure for {url}")
 
 
+@contextmanager
+def _report_page_errors() -> Iterator[None]:
+    try:
+        yield
+    except PageStubClosed:
+        raise
+    except Exception as exc:
+        note_error("PAGE_ERROR", exc)
+        raise
+
+
 def _replay_get(url: str) -> object:
-    pin = load_page_fixture().get(url)
-    if pin is None:
-        observe_fetch(url, PageFetch(0))
-        raise PageStubClosed(f"INVALID: page URL not in the fixture: {url!r}")
-    text, meta = read_page_cache(url)
-    if pin.status == 0:
-        _raise_cached_error(url, meta)
-    if _status_only_pin(pin):
-        body = text if text is not None else ""
-        response = _cached_response(url, pin.status, body, meta)
-        observe_fetch(url, _fetch_from_response(response))
-        return response
-    if text is None:
-        observe_fetch(url, PageFetch(pin.status))
-        raise PageStubClosed(f"INVALID: page body missing from cache: {url!r}")
-    response = _cached_response(url, pin.status, text, meta)
-    observe_fetch(url, _fetch_from_response(response))
-    return response
+    with _report_page_errors():
+        pin = load_page_fixture().get(url)
+        if pin is None:
+            observe_fetch(url, PageFetch(0))
+            raise PageStubClosed(f"INVALID: page URL not in the fixture: {url!r}")
+        text, meta = read_page_cache(url)
+        if pin.status != 0:
+            if text is None and not _status_only_pin(pin):
+                observe_fetch(url, PageFetch(pin.status))
+                raise PageStubClosed(f"INVALID: page body missing from cache: {url!r}")
+            response = _cached_response(url, pin.status, text or "", meta)
+            observe_fetch(url, _fetch_from_response(response))
+            return response
+    # A recorded status-0 pin intentionally re-raises its saved exception.
+    _raise_cached_error(url, meta)
 
 
 def _wrap_client_class(live: type[object]) -> type[object]:
@@ -459,9 +471,13 @@ def _wrap_client_class(live: type[object]) -> type[object]:
             return False
 
         def get(self, url: str, *args: object, **kwargs: object) -> object:
-            url_s = str(url)
             if not page_record_enabled():
-                return _replay_get(url_s)
+                return _replay_get(str(url))
+            with _report_page_errors():
+                return self._record_get(url, *args, **kwargs)
+
+        def _record_get(self, url: str, *args: object, **kwargs: object) -> object:
+            url_s = str(url)
             getter = getattr(self._inner, "get", None)
             if not callable(getter):
                 raise TypeError("httpx.Client has no callable get()")
@@ -476,8 +492,8 @@ def _wrap_client_class(live: type[object]) -> type[object]:
             if fetch.sha256 is not None:
                 try:
                     second = getter(url, *args, **kwargs)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_error("PAGE_ERROR", exc)
                 else:
                     other = _fetch_from_response(second)
                     if other.sha256 != fetch.sha256:
