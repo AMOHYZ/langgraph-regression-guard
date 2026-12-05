@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
 import socket
@@ -478,6 +479,41 @@ def test_replay_never_calls_inner_get(tmp_path: Path, monkeypatch: pytest.Monkey
     assert _Once.n == 0
     assert response.status_code == 200
     assert response.text == html
+
+
+def test_replay_gzip_cache_rebuilds_body_headers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import httpx
+
+    html = "<html><body><p>café</p></body></html>"
+    fixture = _record_client(tmp_path, monkeypatch, object, record=False)
+    fixture.write_text(
+        json.dumps({"by_url": {PAGE: {"status": 200, "sha256": _md_sha(html)}}}),
+        encoding="utf-8",
+    )
+    compressed = gzip.compress(html.encode("iso-8859-1"))
+    recorded = httpx.Response(
+        200,
+        content=compressed,
+        headers={"Content-Encoding": "gzip", "Content-Type": "text/html; charset=iso-8859-1"},
+    )
+    cache = tmp_path / "page-cache"
+    write_page_cache(PAGE, recorded, cache)
+    _, sidecar = cache_paths(PAGE, cache)
+    meta: object = json.loads(sidecar.read_text(encoding="utf-8"))
+    assert isinstance(meta, dict)
+    headers: object = meta["headers"]
+    assert isinstance(headers, dict)
+    headers["Content-Length"] = str(len(compressed))
+    headers["Transfer-Encoding"] = "chunked"
+    sidecar.write_text(json.dumps(meta), encoding="utf-8")
+
+    response = httpx.Client().get(PAGE)
+    assert response.text == html
+    assert response.headers["content-length"] == str(len(html.encode("utf-8")))
+    assert "content-encoding" not in response.headers
+    assert "transfer-encoding" not in response.headers
 
 
 def test_replay_unknown_url_is_page_stub_closed(
