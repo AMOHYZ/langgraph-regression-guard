@@ -1,0 +1,72 @@
+{
+  "live_constructions": 0,
+  "misses": [],
+  "page_hashes": {
+    "https://en.wikipedia.org/wiki/Paris": {
+      "status": 403
+    },
+    "https://itdp.org/publication/sta-2023-spotlight-paris-france/": {
+      "sha256": "681bbdd6f9f0c528fdeae38e517702d25f5f3d84d96f2c322ff80f9faada7894",
+      "status": 200
+    },
+    "https://parisjetaime.com/eng/": {
+      "status": 403
+    },
+    "https://www.createstreets.com/reclaiming-the-city-how-paris-is-transforming-public-space-through-pedestrianization-and-greening/": {
+      "sha256": "b23d6219e15fe255d1bd27226050a95f16429fa4884aaf72e337c5ffc38d9fdd",
+      "status": 200
+    },
+    "https://www.insightguides.com/destinations/europe/france/paris/historical-highlights": {
+      "sha256": "6f32e5487c859d6353769caabbe4795e84f4914538cde16658d6965c18095a88",
+      "status": 200
+    },
+    "https://www.theguardian.com/world/2026/apr/05/how-paris-swapped-cars-for-bikes-and-remade-its-streets": {
+      "sha256": "bbe7134a7b8295782cd60b9b1eecbd4d516eb47df654d43bfc5388dc7665f1d9",
+      "status": 200
+    },
+    "https://www.tripadvisor.com/Tourism-g187147-Paris_Ile_de_France-Vacations.html": {
+      "status": 403
+    }
+  },
+  "page_hashes_base": {
+    "https://en.wikipedia.org/wiki/Paris": {
+      "status": 403
+    },
+    "https://www.insightguides.com/destinations/europe/france/paris/historical-highlights": {
+      "sha256": "6f32e5487c859d6353769caabbe4795e84f4914538cde16658d6965c18095a88",
+      "status": 200
+    }
+  },
+  "page_hashes_head": {
+    "https://en.wikipedia.org/wiki/Paris": {
+      "status": 403
+    },
+    "https://itdp.org/publication/sta-2023-spotlight-paris-france/": {
+      "sha256": "681bbdd6f9f0c528fdeae38e517702d25f5f3d84d96f2c322ff80f9faada7894",
+      "status": 200
+    },
+    "https://parisjetaime.com/eng/": {
+      "status": 403
+    },
+    "https://www.createstreets.com/reclaiming-the-city-how-paris-is-transforming-public-space-through-pedestrianization-and-greening/": {
+      "sha256": "b23d6219e15fe255d1bd27226050a95f16429fa4884aaf72e337c5ffc38d9fdd",
+      "status": 200
+    },
+    "https://www.insightguides.com/destinations/europe/france/paris/historical-highlights": {
+      "sha256": "6f32e5487c859d6353769caabbe4795e84f4914538cde16658d6965c18095a88",
+      "status": 200
+    },
+    "https://www.theguardian.com/world/2026/apr/05/how-paris-swapped-cars-for-bikes-and-remade-its-streets": {
+      "sha256": "bbe7134a7b8295782cd60b9b1eecbd4d516eb47df654d43bfc5388dc7665f1d9",
+      "status": 200
+    },
+    "https://www.tripadvisor.com/Tourism-g187147-Paris_Ile_de_France-Vacations.html": {
+      "status": 403
+    }
+  },
+  "pages_status_0": 0,
+  "pages_total": 7,
+  "pages_unstable": 1,
+  "recorded_empty": 3,
+  "recorded_total": 7
+}
