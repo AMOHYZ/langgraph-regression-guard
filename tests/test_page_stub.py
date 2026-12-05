@@ -165,26 +165,98 @@ def test_observe_response_hashes_bytes_before_status_is_swallowed(tmp_path: Path
 
     class _Resp:
         status_code = 403
-        content = b"forbidden-body"
+        text = "<html><body>forbidden-body<script>document.cookie='x'</script></body></html>"
+        content = text.encode("utf-8")
 
     observe_response(PAGE, _Resp(), ledger)
     rows = read_page_ledger(ledger)
     assert PAGE in rows
     assert rows[PAGE].status == 403
     assert rows[PAGE].sha256 is None
+    dumped = ledger.read_text(encoding="utf-8")
+    assert "sha256" not in dumped
+    assert "<html" not in dumped
+    assert "<script" not in dumped
+    assert "document.cookie" not in dumped
+
+
+def test_observe_2xx_same_markdownify_text_same_sha256(tmp_path: Path) -> None:
+    ledger = tmp_path / "pages.jsonl"
+    visible = "<html><body><p>Visible article</p></body></html>"
+    noisy = (
+        "<html><body><p>Visible article</p>"
+        "<script>document.cookie='session=drift'</script></body></html>"
+    )
+
+    class _Clean:
+        status_code = 200
+        text = visible
+        content = visible.encode("utf-8")
+
+    class _Noisy:
+        status_code = 200
+        text = noisy
+        content = noisy.encode("utf-8")
+
+    observe_response(PAGE, _Clean(), ledger)
+    other = PAGE + "/cookie"
+    observe_response(other, _Noisy(), ledger)
+    rows = read_page_ledger(ledger)
+    assert rows[PAGE].status == 200
+    assert rows[other].status == 200
+    assert rows[PAGE].sha256 is not None
+    assert rows[PAGE].sha256 == rows[other].sha256
+    assert rows[PAGE].sha256 != _sha(noisy.encode("utf-8"))
+    dumped = ledger.read_text(encoding="utf-8")
+    assert "<html" not in dumped
+    assert "<script" not in dumped
+    assert "document.cookie" not in dumped
+    assert "Visible article" not in dumped
+
+
+def test_observe_2xx_different_visible_text_different_sha256(tmp_path: Path) -> None:
+    ledger = tmp_path / "pages.jsonl"
+
+    class _A:
+        status_code = 200
+        text = "<html><body><p>First article</p></body></html>"
+        content = text.encode("utf-8")
+
+    class _B:
+        status_code = 200
+        text = "<html><body><p>Second article</p></body></html>"
+        content = text.encode("utf-8")
+
+    observe_response(PAGE, _A(), ledger)
+    other = PAGE + "/other"
+    observe_response(other, _B(), ledger)
+    rows = read_page_ledger(ledger)
+    assert rows[PAGE].sha256 is not None
+    assert rows[other].sha256 is not None
+    assert rows[PAGE].sha256 != rows[other].sha256
+    dumped = ledger.read_text(encoding="utf-8")
+    assert "<html" not in dumped
+    assert "First article" not in dumped
+    assert "Second article" not in dumped
 
 
 def test_observe_2xx_records_sha256(tmp_path: Path) -> None:
     ledger = tmp_path / "pages.jsonl"
-    body = b"ok-bytes"
+    html = "<html><body><p>ok-bytes</p></body></html>"
 
     class _Resp:
         status_code = 200
-        content = body
+        text = html
+        content = html.encode("utf-8")
 
     observe_response(PAGE, _Resp(), ledger)
     rows = read_page_ledger(ledger)
-    assert rows[PAGE] == PageFetch(200, _sha(body))
+    assert rows[PAGE].status == 200
+    assert rows[PAGE].sha256 is not None
+    assert rows[PAGE].sha256 != _sha(html.encode("utf-8"))
+    dumped = ledger.read_text(encoding="utf-8")
+    assert "<html" not in dumped
+    assert "ok-bytes" not in dumped
 
 
 def test_page_record_env_is_independent_of_search_record(

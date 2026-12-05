@@ -1,8 +1,9 @@
 """Bench-only full-page fetch hashes for `local-deep-researcher-81` (T291 G6, pick B).
 
 Live `httpx.Client.get` / `fetch_raw_content` still hit the network. This records
-`status` and, for 2xx, `sha256` of raw `response.content` *before* the agent swallows a
-403. Replay compares base vs head and, when present, `tests/fixtures/pages/…`. No HTML
+`status` and, for 2xx, `sha256` of utf-8 `markdownify(response.text)` (same as
+`ollama_deep_researcher.utils.fetch_raw_content`) *before* the agent swallows a 403.
+Replay compares base vs head and, when present, `tests/fixtures/pages/…`. No HTML
 bodies are stored. Wrap `httpx.Client` in `maybe_install_from_env` before `_load_graph`.
 """
 
@@ -15,6 +16,8 @@ import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+
+from markdownify import markdownify
 
 PAGE_RECORD_ENV = "LGCOV_PAGE_RECORD"
 PAGE_FIXTURE_ENV = "LGCOV_PAGE_FIXTURE"
@@ -153,18 +156,22 @@ def _maybe_record_fixture(url: str, fetch: PageFetch) -> None:
     _write_fixture(path, by_url)
 
 
-def _digest(content: object, status: int) -> str | None:
+def _digest(response: object, status: int) -> str | None:
     if _status_only(status):
         return None
-    if isinstance(content, (bytes, bytearray)):
-        return hashlib.sha256(bytes(content)).hexdigest()
-    return None
+    text = getattr(response, "text", None)
+    if not isinstance(text, str):
+        return None
+    converted = markdownify(text)
+    if not isinstance(converted, str):
+        return None
+    return hashlib.sha256(converted.encode("utf-8")).hexdigest()
 
 
 def observe_response(url: str, response: object, ledger: Path | None = None) -> PageFetch:
     status_raw = getattr(response, "status_code", 0)
     status = status_raw if isinstance(status_raw, int) and not isinstance(status_raw, bool) else 0
-    fetch = PageFetch(status, _digest(getattr(response, "content", None), status))
+    fetch = PageFetch(status, _digest(response, status))
     path = ledger if ledger is not None else _ledger_path()
     if path is not None:
         append_page_ledger(path, url, fetch)
