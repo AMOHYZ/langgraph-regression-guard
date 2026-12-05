@@ -257,6 +257,7 @@ def test_swallowed_search_miss_invalidates_the_pinned_row(
     reasons = row["invalid"]
     assert isinstance(reasons, list) and reasons
     assert any("G1" in str(r) and "hello" in str(r) for r in reasons)
+    assert all("G2" not in str(r) for r in reasons)
     root = row["root"]
     assert isinstance(root, dict) and root["tp"] == 0 and root["fn"] == 0
     assert "## INVALID" in md
@@ -494,14 +495,159 @@ def test_reused_keep_folder_starts_with_no_search_misses(
     here = tmp_path / "kept" / LDR81
     here.mkdir(parents=True)
     (here / "search-misses.jsonl").write_text(json.dumps(["left over"]) + "\n", encoding="utf-8")
+    (here / "grounding-errors.jsonl").write_text(
+        '{"code":"G2","query":"old query","exception_type":"TimeoutError","message":"late"}\n',
+        encoding="utf-8",
+    )
     code, results, md = _bench(tmp_path, str(folder), "--live", "--keep-runs", str(here.parent))
     row = _rows(results)[LDR81]
     assert row["invalid"] == []
     assert code == 0
     assert (row["pages_status_0"], row["pages_total"]) == (1, 2)
     assert "pinned pages with status 0: 1 of 2" in md
+    assert "G2" not in md
+    assert not (here / "grounding-errors.jsonl").exists()
     saved: object = json.loads((here / "grounding.json").read_text(encoding="utf-8"))
     assert isinstance(saved, dict) and (saved["pages_status_0"], saved["pages_total"]) == (1, 2)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("exception_type", ["TimeoutError", "RatelimitException"])
+def test_swallowed_search_error_is_invalid_and_survives_saved_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exception_type: str
+) -> None:
+    graph = SWALLOW_GRAPH
+    fragment = (
+        "provider failure https://synthetic-user:fake-url-secret@example.invalid "
+        "api_key=fake-secret " + "x" * 220 + " <html>private page</html>"
+    )
+    if exception_type == "RatelimitException":
+        graph = graph.replace(
+            'duckduckgo_search(state["q"])', 'duckduckgo_search(state["q"] + " body: query page")'
+        )
+    if exception_type == "TimeoutError":
+        graph = graph.replace(
+            "def duckduckgo_search",
+            "from lgcov.search_stub import SearchStore\n\n"
+            "def fail_payload(store: SearchStore, query: str) -> object:\n"
+            f"    raise TimeoutError({fragment!r})\n\n"
+            "SearchStore.payload = fail_payload\n\ndef duckduckgo_search",
+        )
+    folder = _pinned_row(tmp_path, monkeypatch, graph, {"by_query": {}})
+    if exception_type == "RatelimitException":
+        module = tmp_path / "vendor" / "duckduckgo_search" / "__init__.py"
+        module.write_text(
+            "class RatelimitException(Exception):\n    pass\n\n"
+            + DDGS_MOD.replace(
+                'return [{"title": query}]', f"raise RatelimitException({fragment!r})"
+            ),
+            encoding="utf-8",
+        )
+        monkeypatch.setenv(RECORD_ENV, "1")
+    (folder / "unpinned.yaml").write_text(YAML, encoding="utf-8")
+    kept = tmp_path / "kept"
+    code, results, md = _bench(tmp_path, str(folder), "--keep-runs", str(kept))
+    rows = _rows(results)
+    assert code == 2
+    assert rows["unpinned"]["grounding"] == "not checked" and rows["unpinned"]["invalid"] == []
+    assert md.index("## INVALID") < md.index("| benchmark |")
+    reasons = rows[LDR81]["invalid"]
+    assert isinstance(reasons, list)
+    [reason] = reasons
+    assert reason.startswith("G2:") and exception_type in reason and "hello" in reason
+
+    here = kept / LDR81
+    ledger = (here / "grounding-errors.jsonl").read_text(encoding="utf-8")
+    saved = (here / "grounding.json").read_text(encoding="utf-8")
+    [error] = json.loads(saved)["errors"]
+    assert error["code"] == "G2" and error["exception_type"] == exception_type
+    assert error["query"] == "hello" and "provider failure" in error["message"]
+    assert len(error["message"]) <= 200
+    for text in (ledger, saved, md):
+        assert all(
+            marker not in text
+            for marker in ("fake-secret", "fake-url-secret", "private page", "query page")
+        )
+
+    code, replayed, _ = _bench(tmp_path, str(folder), "--from-runs", str(kept))
+    assert code == 2
+    expected = [reason]
+    if exception_type == "RatelimitException":
+        expected.append("G3: live DDGS constructed with LGCOV_SEARCH_RECORD unset")
+    assert _rows(replayed)[LDR81]["invalid"] == expected
+    (here / "head.json").unlink()
+    code, partial, _ = _bench(tmp_path, str(folder), "--from-runs", str(kept))
+    assert code == 2 and _rows(partial)[LDR81]["invalid"] == expected
+
+
+@pytest.mark.slow
+def test_cache_decode_error_precedes_only_its_follow_on_miss(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    graph = SWALLOW_GRAPH.replace(
+        "def research(state: S) -> S:\n",
+        "import httpx\nfrom lgcov import page_stub\n\n"
+        "def fail_decode(*args: object) -> object:\n"
+        '    raise httpx.DecodingError("body: <html>private page</html>")\n\n'
+        "page_stub._cached_response = fail_decode\n\ndef research(state: S) -> S:\n"
+        '    if state["q"] == "dependent":\n'
+        "        try:\n"
+        "            with httpx.Client(transport=httpx.MockTransport(fail_decode)) as client:\n"
+        f"                client.get({PAGE_URL!r})\n"
+        "        except Exception:\n"
+        "            pass\n",
+    )
+    folder = _page_row(
+        tmp_path,
+        monkeypatch,
+        {"by_url": {PAGE_URL: {"status": 200, "reason": "unstable"}}},
+        "stable",
+    )
+    for side in ("base", "head"):
+        (folder / f"{side}.py").write_text(graph, encoding="utf-8")
+    (folder / f"{LDR81}.yaml").write_text(
+        YAML.replace("  - {q: hello}", "  - {q: dependent}\n  - {q: independent}"), encoding="utf-8"
+    )
+    _seed_page_body(tmp_path, PAGE_URL, "private page")
+    kept = tmp_path / "kept"
+    code, results, md = _bench(tmp_path, str(folder), "--keep-runs", str(kept))
+    assert code == 2
+    reasons = _rows(results)[LDR81]["invalid"]
+    assert isinstance(reasons, list)
+    page, dependent, independent = reasons
+    assert page.startswith("PAGE_ERROR:") and "DecodingError" in page
+    assert dependent == "G1: search miss after PAGE_ERROR: `dependent`"
+    assert independent == "G1: search miss during replay: `independent`"
+    assert md.index(page) < md.index(dependent)
+    for file in ("grounding-errors.jsonl", "grounding.json"):
+        assert "private page" not in (kept / LDR81 / file).read_text(encoding="utf-8")
+    code, replayed, _ = _bench(tmp_path, str(folder), "--from-runs", str(kept))
+    assert code == 2 and _rows(replayed)[LDR81]["invalid"] == reasons
+
+
+def test_benchmark_setup_failure_is_infra(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail_setup(*args: object) -> object:
+        raise OSError("synthetic setup failure")
+
+    folder = _pinned_row(tmp_path, monkeypatch, SWALLOW_GRAPH, {"by_query": {"hello": []}})
+    monkeypatch.setattr("lgcov.cli._bench_sides", fail_setup)
+    _, results, _ = _bench(tmp_path, str(folder))
+    row = _rows(results)[LDR81]
+    assert str(row["error"]).startswith("infra: OSError: synthetic setup failure")
+    assert row["invalid"] == []
+
+
+@pytest.mark.slow
+def test_search_fixture_decode_error_is_retained_when_counting_pins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = _pinned_row(tmp_path, monkeypatch, SWALLOW_GRAPH, {"by_query": {}})
+    (tmp_path / "search.json").write_text("{", encoding="utf-8")
+    code, results, _ = _bench(tmp_path, str(folder))
+    reasons = _rows(results)[LDR81]["invalid"]
+    assert code == 2 and isinstance(reasons, list)
+    [reason] = reasons
+    assert reason.startswith("G2: JSONDecodeError for search query `hello`")
 
 
 @pytest.mark.slow

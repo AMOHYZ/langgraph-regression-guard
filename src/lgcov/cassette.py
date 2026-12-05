@@ -2021,14 +2021,25 @@ def probe_nodes(
 
 
 def repeat_steps(
-    graph: Any, runs: Sequence[Cassette], nodes: Container[str], k: int
+    graph: object,
+    runs: Sequence[Cassette],
+    nodes: Container[str],
+    k: int,
+    *,
+    before: Callable[[], None] | None = None,
 ) -> tuple[ProbeStep, ...]:
     """T211: `probe_steps` with the network open, `k` times per recorded input: this graph's
     samples of each of `nodes`. Each is a real call, so a model node costs `k` calls per input."""
     fns = {name: _plain(spec.bound) for name, spec in getattr(graph, "nodes", {}).items()}
     given = {name: _node_input(spec) for name, spec in getattr(graph, "nodes", {}).items()}
+
+    def probe(i: int, j: int, step: Step) -> ProbeStep:
+        if before is not None:
+            before()
+        return _probe_step(i, j, step, fns.get(step.node), live=True, given=given.get(step.node))
+
     return tuple(
-        _probe_step(i, j, s, fns.get(s.node), live=True, given=given.get(s.node))
+        probe(i, j, s)
         for i, run in enumerate(runs)
         for j, s in enumerate(run.steps)
         if s.node in nodes

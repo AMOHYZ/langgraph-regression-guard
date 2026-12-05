@@ -22,7 +22,6 @@ nothing ran. Exit 1: it failed later.
 """
 
 import json
-import os
 import sys
 from dataclasses import asdict
 from pathlib import Path
@@ -40,8 +39,9 @@ from lgcov.cassette import (
     runs_to_json,
 )
 from lgcov.cli import CANT_IMPORT, _load_graph, _say_replay_notes
+from lgcov.grounding_errors import start_case
 from lgcov.messages import encode
-from lgcov.search_stub import append_misses, maybe_install_from_env
+from lgcov.search_stub import maybe_install_from_env
 from lgcov.snapshot import snapshot_from_compiled
 
 
@@ -66,7 +66,7 @@ def side_main(argv: list[str]) -> int:
     nodes = [a.removeprefix("--nodes=") for a in args if a.startswith("--nodes=")]  # T242
     paths = [a for a in args if not a.startswith("--nodes=")]
     live = paths[-1:] == ["--live"]  # T173: run every node, serve none
-    store = maybe_install_from_env()
+    maybe_install_from_env()
     try:
         # Exception: importing user graph code can raise anything.
         graph = _load_graph(target)
@@ -80,6 +80,7 @@ def side_main(argv: list[str]) -> int:
         if mode == "record":
             runs: list[Cassette] = []
             for case in json.loads(Path(paths[0]).read_text(encoding="utf-8")):
+                start_case()
                 runs.append(record(graph, dict(case)))
                 _save(Path(paths[1]), runs)
         elif mode == "replay":
@@ -88,6 +89,7 @@ def side_main(argv: list[str]) -> int:
             recorded = runs_from_json(Path(paths[0]).read_text(encoding="utf-8"))
             try:
                 for run in recorded:
+                    start_case()
                     done.append(replay_run(graph, run, (), serve=not live, baseline=recorded))
                     fresh.append(Cassette(run.inputs, list(done[-1].steps)))
                     _save(Path(paths[2]), fresh)
@@ -96,21 +98,21 @@ def side_main(argv: list[str]) -> int:
             drifted = [[d.node for d in r.drifts] for r in done]
             Path(paths[1]).write_text(json.dumps(drifted), encoding="utf-8")
             if len([p for p in paths if p != "--live"]) > 3:  # T162: the probes' file
+                start_case()
                 Path(paths[3]).write_text(json.dumps(_probes(graph, recorded, drifted)), "utf-8")
         elif mode == "repeat":
             recorded = runs_from_json(Path(paths[0]).read_text(encoding="utf-8"))
             nodes = json.loads(Path(paths[1]).read_text(encoding="utf-8"))
-            samples = [asdict(p) for p in repeat_steps(graph, recorded, nodes, int(paths[3]))]
+            samples = [
+                asdict(p)
+                for p in repeat_steps(graph, recorded, nodes, int(paths[3]), before=start_case)
+            ]
             Path(paths[2]).write_text(json.dumps(samples, default=encode), encoding="utf-8")
     except Exception as exc:  # user graph code can raise anything: the parent reports it
         print(f"{type(exc).__name__}: {exc}", file=sys.stderr)
         code = 1
     else:
         code = 0
-    if store is not None and store.session_misses:
-        print(f"search misses: {json.dumps(list(store.session_misses))}")
-        if log := os.environ.get("LGCOV_SEARCH_MISSES"):
-            append_misses(Path(log), store.session_misses)
     return code
 
 

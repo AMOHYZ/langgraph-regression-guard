@@ -18,13 +18,21 @@ import json
 import os
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from types import ModuleType
 from typing import Literal
 
+from lgcov.grounding_errors import (
+    GroundingError,
+    note_error,
+    note_miss_after_page_error,
+    parse_errors,
+    safe_diagnostic,
+)
 from lgcov.page_stub import (
     PageFetch,
+    PageStubClosed,
     fetches_json,
     install_page_pin,
     invalid_page_reasons,
@@ -87,13 +95,26 @@ class SearchStore:
         return self._queries().get(query)
 
     def get_or_record(self, query: str, live: Callable[[], object]) -> object:
+        try:
+            return self._get_or_record(query, live)
+        except SearchStubClosed:
+            note_miss(query)
+            raise
+        except PageStubClosed:
+            raise
+        except Exception as exc:
+            note_error("G2", exc, query)
+            raise
+
+    def _get_or_record(self, query: str, live: Callable[[], object]) -> object:
         existing = self.payload(query)
         if existing is not None:
             return existing
         self.session_misses = (*self.session_misses, query)
-        note_miss(query)
         if not self._recording():
-            raise SearchStubClosed(f"INVALID: search query not in the fixture: {query!r}")
+            raise SearchStubClosed(
+                f"INVALID: search query not in the fixture: {safe_diagnostic(query)!r}"
+            )
         value = live()
         queries = self._queries()
         queries[query] = value
@@ -134,7 +155,9 @@ def wrap_ddgs(store: SearchStore, live_cls: type[object] | None) -> type[object]
         def text(self, query: str, *args: object, **kwargs: object) -> object:
             def live() -> object:
                 if live_cls is None:
-                    raise SearchStubClosed(f"INVALID: search query not in the fixture: {query!r}")
+                    raise SearchStubClosed(
+                        f"INVALID: search query not in the fixture: {safe_diagnostic(query)!r}"
+                    )
                 ctor: Callable[..., object] = live_cls
                 inst: object = ctor(*self._args, **self._kwargs)
                 enter = getattr(inst, "__enter__", None)
@@ -271,8 +294,8 @@ def read_misses(path: Path) -> tuple[str, ...]:
 
 
 def note_miss(query: str) -> None:
-    if log := os.environ.get(MISSES_ENV, "").strip():
-        append_misses(Path(log), (query,))
+    if (log := os.environ.get(MISSES_ENV, "").strip()) and not note_miss_after_page_error(query):
+        append_misses(Path(log), (safe_diagnostic(query),))
 
 
 def note_live() -> None:
@@ -328,6 +351,7 @@ class SearchGrounding:
     pages_status_0: int = 0  # reported only: pinned pages whose fetch raised when recorded
     pages_total: int = 0
     pages_unstable: int = 0  # reported only: 2xx pins whose two record fetches disagreed
+    errors: tuple[GroundingError, ...] = ()
 
 
 def write_grounding(path: Path, grounding: SearchGrounding) -> None:
@@ -344,6 +368,8 @@ def write_grounding(path: Path, grounding: SearchGrounding) -> None:
         "pages_total": grounding.pages_total,
         "pages_unstable": grounding.pages_unstable,
     }
+    if grounding.errors:
+        body["errors"] = [asdict(error) for error in grounding.errors]
     partial = path.with_name(f"{path.name}.partial")
     partial.write_text(json.dumps(body, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     partial.replace(path)
@@ -384,6 +410,7 @@ def read_grounding(path: Path) -> SearchGrounding | None:
         zero,
         pinned,
         unstable,
+        parse_errors(raw.get("errors", [])),
     )
 
 
@@ -396,8 +423,23 @@ def invalid_reasons(
     page_head: Mapping[str, PageFetch] | None = None,
     page_fixture: Mapping[str, PageFetch] | None = None,
     page_recording: bool | None = None,
+    errors: Sequence[GroundingError] = (),
 ) -> tuple[str, ...]:
-    reasons: list[str] = []
+    reasons = [
+        f"PAGE_ERROR: {error.exception_type} while fetching or replaying a page"
+        for error in errors
+        if error.code == "PAGE_ERROR"
+    ]
+    reasons.extend(
+        f"G1: search miss after PAGE_ERROR: `{error.query}`"
+        for error in errors
+        if error.code == "G1_AFTER_PAGE_ERROR"
+    )
+    reasons.extend(
+        f"G2: {error.exception_type} for search query `{error.query}` {error.message}".rstrip()
+        for error in errors
+        if error.code == "G2"
+    )
     if not recording:
         if misses:
             queries = ", ".join(f"`{q}`" for q in misses)

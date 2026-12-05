@@ -195,6 +195,7 @@ from lgcov.gate_round import round_to_yaml as gate_round_to_yaml
 from lgcov.github_api import API_URL as GITHUB_API
 from lgcov.github_api import Client, GitHub, GitHubError
 from lgcov.graph_diff import GraphDiff, diff_graphs
+from lgcov.grounding_errors import ERRORS_ENV, ERRORS_FILE, read_errors
 from lgcov.jev_judge import JevJudge
 from lgcov.judge_family import family_mismatch_warning
 from lgcov.judges import KPI, FakeJudge, Judge, JudgeInfraError, NodeState
@@ -3867,6 +3868,7 @@ def _ldr81_search_env(b: Benchmark, folder: Path) -> dict[str, str]:
         "LGCOV_SEARCH_FIXTURE": str(fixture.resolve()),
         "LGCOV_SEARCH_MISSES": str((folder / "search-misses.jsonl").resolve()),
         "LGCOV_SEARCH_LIVE": str((folder / "search-live.jsonl").resolve()),
+        ERRORS_ENV: str((folder / ERRORS_FILE).resolve()),
         "LGCOV_OLLAMA_SEED": os.environ.get("LGCOV_OLLAMA_SEED", "0"),
         PAGE_FIXTURE_ENV: str(pages.resolve()),
         PAGE_CACHE_ENV: str(cache.resolve()),
@@ -3957,14 +3959,21 @@ def _with_grounding(
     else:
         page_base = dict(grounding.page_hashes)
         page_head = dict(grounding.page_hashes)
+    try:
+        page_fixture = load_page_fixture() if page_base or page_head else None
+    except (OSError, ValueError):
+        if not any(event.code == "PAGE_ERROR" for event in grounding.errors):
+            raise
+        page_fixture = None  # The fixture failure already has page-error evidence.
     reasons = invalid_reasons(
         misses=grounding.misses,
         live_constructions=grounding.live_constructions,
         recording=live_ok,
         page_base=page_base,
         page_head=page_head,
-        page_fixture=load_page_fixture(),
+        page_fixture=page_fixture,
         page_recording=page_record_enabled() if recording is None else False,
+        errors=grounding.errors,
     )
     if reasons:
         base = _error_row(b, "", seconds)
@@ -3980,7 +3989,18 @@ def _with_grounding(
     return replace(
         base,
         invalid=reasons,
-        search_misses=grounding.misses,
+        search_misses=tuple(
+            dict.fromkeys(
+                (
+                    *grounding.misses,
+                    *(
+                        error.query
+                        for error in grounding.errors
+                        if error.code == "G1_AFTER_PAGE_ERROR"
+                    ),
+                )
+            )
+        ),
         grounding=label,
         recorded_empty=grounding.recorded_empty,
         recorded_total=grounding.recorded_total,
@@ -4062,7 +4082,7 @@ def _bench_one(
                 cases.write_text(json.dumps(list(b.cases)), encoding="utf-8")
                 pinned = _ldr81_search_env(b, here)
                 ledgers = ("page-hashes-base.jsonl", "page-hashes-head.jsonl")
-                for ledger in (*ledgers, "search-misses.jsonl", "search-live.jsonl"):
+                for ledger in (*ledgers, "search-misses.jsonl", "search-live.jsonl", ERRORS_FILE):
                     (here / ledger).unlink(missing_ok=True)  # left by a run that failed early
                 pinned_keys = {k: os.environ.get(k) for k in pinned}
                 os.environ.update(pinned)
@@ -4103,7 +4123,7 @@ def _bench_one(
             except _CantImport:
                 raise  # the command's to report: it changes the exit code
             except _SideFailed as exc:  # a node crashed, say: a row, not a crash
-                side_error = str(exc)[:200]
+                side_error = f"infra: {str(exc)[:200]}"
             finally:
                 for key, previous in pinned_keys.items():
                     if previous is None:
@@ -4114,7 +4134,24 @@ def _bench_one(
                 for worktree in worktrees:
                     remove = ["git", "-C", str(worktree), "worktree", "remove", "--force", "."]
                     subprocess.run(remove, check=False, capture_output=True)
-            empty, total = _pin_counts(b)
+            errors = read_errors(here / ERRORS_FILE)
+            try:
+                empty, total = _pin_counts(b)
+            except (OSError, ValueError) as exc:
+                if not any(
+                    e.code == "G2" and e.exception_type == type(exc).__name__ for e in errors
+                ):
+                    raise
+                empty = total = 0
+            try:
+                page_counts = _page_counts(b)
+            except (OSError, ValueError) as exc:
+                if not any(
+                    e.code == "PAGE_ERROR" and e.exception_type == type(exc).__name__
+                    for e in errors
+                ):
+                    raise
+                page_counts = (0, 0, 0)
             pages_base = read_page_ledger(here / "page-hashes-base.jsonl")
             pages_head = read_page_ledger(here / "page-hashes-head.jsonl")
             pages = {**pages_base, **pages_head}
@@ -4126,7 +4163,8 @@ def _bench_one(
                 tuple(pages.items()),
                 tuple(pages_base.items()),
                 tuple(pages_head.items()),
-                *_page_counts(b),
+                *page_counts,
+                errors=errors,
             )
             if keep is not None and should_pin(b.name):
                 write_grounding(here / "grounding.json", grounding)
@@ -4135,7 +4173,7 @@ def _bench_one(
         raise  # the command's to report: it changes the exit code
     except Exception as exc:  # git can raise anything too
         failed = getattr(exc, "stderr", "") or str(exc)
-        error = f"{type(exc).__name__}: {str(failed).strip()[:200]}"
+        error = f"infra: {type(exc).__name__}: {str(failed).strip()[:200]}"
         return _error_row(b, error, perf_counter() - start)
 
 
@@ -4145,12 +4183,18 @@ def _bench_saved(b: Benchmark, folder: Path) -> Result:
     each side's node names, where they were kept with the runs."""
     start = perf_counter()
     try:
+        saved = read_grounding(folder / b.name / "grounding.json")
+        if saved is not None and saved.errors and should_pin(b.name):
+            # The ledger can outlive the cassettes if a side failed before saving them.
+            return _with_grounding(b, None, saved, perf_counter() - start, recording=False)
         runs, fresh = (_load_runs(str(folder / b.name / name)) for name in _KEPT)
         base_nodes, head_nodes = (_side_nodes(folder / b.name / name) for name in _NODES)
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        return _error_row(b, f"{type(exc).__name__}: {str(exc)[:200]}", perf_counter() - start)
+        return _error_row(
+            b, f"infra: {type(exc).__name__}: {str(exc)[:200]}", perf_counter() - start
+        )
     if len(runs) != len(fresh):
-        return _error_row(b, f"{len(runs)} runs on base, {len(fresh)} on head", 0.0)
+        return _error_row(b, f"infra: {len(runs)} runs on base, {len(fresh)} on head", 0.0)
     drifts = [
         list(compared_run(r, f.steps, (), None).drifts) for r, f in zip(runs, fresh, strict=True)
     ]
@@ -4161,7 +4205,6 @@ def _bench_saved(b: Benchmark, folder: Path) -> Result:
     )
     empty, total = _pin_counts(b)
     zero, pinned, unstable = _page_counts(b)
-    saved = read_grounding(folder / b.name / "grounding.json")
     if saved is None:
         note = "not re-checked (saved runs)" if should_pin(b.name) else "not checked"
         return _with_grounding(
@@ -4637,7 +4680,7 @@ def _bench_cmd(argv: list[str]) -> int:
                 )
         except _CantImport as exc:
             print(f"lgcov bench: {b.name}: {exc}", file=sys.stderr)
-            results.append(_error_row(b, str(exc)[:200], 0.0))
+            results.append(_error_row(b, f"infra: {str(exc)[:200]}", 0.0))
             code = EXIT_ERROR
     saved = [f"--from-runs {args.from_runs}"] if args.from_runs else []
     command = " ".join(["lgcov bench", str(folder), *(f"--only {n}" for n in args.only), *saved])
