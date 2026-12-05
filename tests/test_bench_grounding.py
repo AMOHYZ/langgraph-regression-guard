@@ -285,15 +285,15 @@ def test_live_ddgs_on_a_pinned_row_is_invalid(
     assert "G3" in md
 
 
-def test_from_runs_of_committed_81_is_valid_and_scores_unchanged(tmp_path: Path) -> None:
+def test_from_runs_of_committed_81_checks_grounding_and_scores_unchanged(tmp_path: Path) -> None:
     code, results, md = _bench(
         tmp_path, str(BENCH_DOCS), "--only", LDR81, "--from-runs", str(SAVED_RUNS)
     )
     assert code == 0
     row = _rows(results)[LDR81]
     assert row["invalid"] == []
-    assert row["grounding"] == "not re-checked (saved runs)"
-    assert "grounding: not re-checked (saved runs)" in md
+    assert row["grounding"] == "checked, VALID"
+    assert "grounding: checked, VALID" in md
     assert row["root"] == {"tp": 0, "fp": 0, "fn": 3, "precision": 0.0, "recall": 0.0, "f1": 0.0}
     assert row["found_root"] == []
     by_query = json.loads(default_fixture().read_text(encoding="utf-8"))["by_query"]
@@ -347,6 +347,7 @@ def test_from_runs_grounding_json_miss_is_invalid_without_one_is_not_rechecked(
     assert md.index("## INVALID") < md.index("| benchmark |")
     assert "| **micro** | — | — |" in md
 
+    (copied / LDR81 / "grounding.json").unlink()
     clean = tmp_path / "clean.md"
     clean_json = tmp_path / "clean.json"
     clean_code = main(
@@ -356,7 +357,7 @@ def test_from_runs_grounding_json_miss_is_invalid_without_one_is_not_rechecked(
             "--only",
             LDR81,
             "--from-runs",
-            str(SAVED_RUNS),
+            str(copied),
             "--out",
             str(clean),
             "--json",
@@ -422,9 +423,7 @@ def test_mismatched_page_body_invalidates_the_pinned_row(
     hashes = saved["page_hashes"]
     assert isinstance(hashes, dict)
     entry = hashes[PAGE_URL]
-    assert isinstance(entry, dict)
-    assert entry["status"] == 200
-    assert "sha256" in entry
+    assert entry == {"status": 200, "sha256": _page_sha(b"base-body")}
     dumped = json.dumps(saved)
     assert "<html" not in dumped and "<!DOCTYPE" not in dumped
     assert "base-body" not in dumped and "head-body" not in dumped
@@ -552,3 +551,40 @@ def test_from_runs_page_hash_mismatch_is_invalid(tmp_path: Path) -> None:
     assert isinstance(reasons, list)
     assert any("G6" in str(r) for r in reasons)
     assert "## INVALID" in md
+
+
+@pytest.mark.parametrize("matching", [True, False], ids=["matches-pin", "mismatches-pin"])
+def test_from_runs_checks_saved_page_hashes_against_the_pin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, matching: bool
+) -> None:
+    copied = tmp_path / "runs"
+    shutil.copytree(SAVED_RUNS / LDR81, copied / LDR81)
+    pinned = _page_sha(b"pinned body")
+    fixture = tmp_path / "pages.json"
+    fixture.write_text(
+        json.dumps({"by_url": {PAGE_URL: {"status": 200, "sha256": pinned}}}), encoding="utf-8"
+    )
+    monkeypatch.setenv("LGCOV_PAGE_FIXTURE", str(fixture))
+    monkeypatch.setenv("LGCOV_PAGE_CACHE_DIR", str(tmp_path / "absent-cache"))
+    monkeypatch.setenv(PAGE_RECORD_ENV, "1")
+    digest = pinned if matching else _page_sha(b"different body")
+    pages = {PAGE_URL: {"status": 200, "sha256": digest}}
+    (copied / LDR81 / "grounding.json").write_text(
+        json.dumps({"page_hashes": pages, "page_hashes_base": pages, "page_hashes_head": pages}),
+        encoding="utf-8",
+    )
+
+    code, results, md = _bench(
+        tmp_path, str(BENCH_DOCS), "--only", LDR81, "--from-runs", str(copied)
+    )
+    row = _rows(results)[LDR81]
+    if matching:
+        assert code == 0
+        assert row["invalid"] == []
+        assert row["grounding"] == "checked, VALID"
+        assert "grounding: checked, VALID" in md
+    else:
+        assert code == 2
+        assert row["invalid"] == [f"G6: page hash mismatch vs fixture `{PAGE_URL}`"]
+        assert "## INVALID" in md
+        assert "grounding: checked, VALID" not in md

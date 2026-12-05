@@ -43,11 +43,21 @@ def _md_sha(html: str) -> str:
     return hashlib.sha256(converted.encode("utf-8")).hexdigest()
 
 
-def test_page_fixture_seed_is_empty_by_url() -> None:
-    raw: object = json.loads(default_page_fixture().read_text(encoding="utf-8"))
-    assert raw == {"by_url": {}}
-    assert "html" not in json.dumps(raw)
-    assert "<" not in json.dumps(raw)
+def test_committed_page_fixture_contains_only_pins() -> None:
+    path = default_page_fixture()
+    raw: object = json.loads(path.read_text(encoding="utf-8"))
+    assert isinstance(raw, dict) and set(raw) == {"by_url"}
+    pages: object = raw["by_url"]
+    assert isinstance(pages, dict) and len(pages) == 7
+    for entry in pages.values():
+        assert isinstance(entry, dict)
+        assert set(entry) <= {"status", "sha256", "reason"}
+
+    pins = load_page_fixture(path)
+    assert len(pins) == len(pages)
+    assert sum(pin.sha256 is not None for pin in pins.values()) == 3
+    assert unstable_page_counts(path) == (1, 7)
+    assert status_0_counts(path) == (0, 7)
 
 
 def test_mismatched_body_is_invalid_g6() -> None:

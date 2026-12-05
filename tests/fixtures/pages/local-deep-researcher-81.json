@@ -1,3 +1,29 @@
 {
-  "by_url": {}
+  "by_url": {
+    "https://en.wikipedia.org/wiki/Paris": {
+      "status": 403
+    },
+    "https://itdp.org/publication/sta-2023-spotlight-paris-france/": {
+      "reason": "unstable",
+      "status": 200
+    },
+    "https://parisjetaime.com/eng/": {
+      "status": 403
+    },
+    "https://www.createstreets.com/reclaiming-the-city-how-paris-is-transforming-public-space-through-pedestrianization-and-greening/": {
+      "sha256": "b23d6219e15fe255d1bd27226050a95f16429fa4884aaf72e337c5ffc38d9fdd",
+      "status": 200
+    },
+    "https://www.insightguides.com/destinations/europe/france/paris/historical-highlights": {
+      "sha256": "6f32e5487c859d6353769caabbe4795e84f4914538cde16658d6965c18095a88",
+      "status": 200
+    },
+    "https://www.theguardian.com/world/2026/apr/05/how-paris-swapped-cars-for-bikes-and-remade-its-streets": {
+      "sha256": "bbe7134a7b8295782cd60b9b1eecbd4d516eb47df654d43bfc5388dc7665f1d9",
+      "status": 200
+    },
+    "https://www.tripadvisor.com/Tourism-g187147-Paris_Ile_de_France-Vacations.html": {
+      "status": 403
+    }
+  }
 }

@@ -1,11 +1,10 @@
 # local-deep-researcher-81 keep-runs (hashed)
 
-T289 hashed pair (`base.json` / `head.json` / `*-nodes.json`). Mac `RUN_DIR` stayed off this
-tree. **#285 After was the no-search / empty-fixture path (do not treat as with-search)**
-(root P 1/1, R 1/3, `finalize_summary` only). This After is with-search (7-query stub, pass 2
-VALID, RECORD unset): root P/R/F1 1.00/1.00/1.00, propagated 1.00; found roots
-`finalize_summary`, `reflect_on_summary`, `summarize_sources`. 30 Nov Before remains P 1.00
-R 0.33 (`finalize_summary` only).
+T292 replaces the T289 pair with the 5 Dec 2026 strict replay from lgcov
+`889221ceaba2e476b66bcbc7dea160af227d2593`. The live-probed run reproduced Dec pass 2
+with root and propagated P/R/F1 1.00/1.00/1.00. A/A named no root, and both phases used
+pinned search and cached pages with zero live page GETs. `grounding.json` carries the
+observed statuses and hashes for offline G6 checks against the `f42625fd` page fixture.
 
 Same scheme as `open_deep_research-163/` (`tests/fixtures/bench_runs/README.md`): each step's
 `input`, `output` and `goto` is the first 16 hex digits of the SHA-256 of

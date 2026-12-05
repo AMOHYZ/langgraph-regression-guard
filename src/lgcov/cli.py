@@ -4183,7 +4183,11 @@ def _bench_saved(b: Benchmark, folder: Path) -> Result:
         saved.pages_total or pinned,
         saved.pages_unstable or unstable,
     )
-    return _with_grounding(b, row, grounding, perf_counter() - start, recording=False)
+    checked = _with_grounding(b, row, grounding, perf_counter() - start, recording=False)
+    observed_pages = saved.page_hashes or saved.page_hashes_base or saved.page_hashes_head
+    if observed_pages and should_pin(b.name) and not checked.invalid:
+        return replace(checked, grounding="checked, VALID")
+    return checked
 
 
 def _labelled(
