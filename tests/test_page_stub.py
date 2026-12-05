@@ -14,10 +14,12 @@ from lgcov.page_stub import (
     append_page_ledger,
     default_page_fixture,
     invalid_page_reasons,
+    load_page_fixture,
     observe_response,
     page_record_enabled,
     read_page_ledger,
     status_0_counts,
+    unstable_page_counts,
     wrap_httpx_client,
 )
 from lgcov.search_stub import invalid_reasons
@@ -279,3 +281,145 @@ def test_status_0_counts_pinned_pages(tmp_path: Path) -> None:
     }
     path.write_text(json.dumps({"by_url": by_url}), encoding="utf-8")
     assert status_0_counts(path) == (1, 3)
+
+
+class _Html:
+    def __init__(self, body: str, status: int = 200) -> None:
+        self.status_code = status
+        self.text = body
+        self.content = body.encode("utf-8")
+
+
+def _record_client(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, getter: type[object], *, record: bool
+) -> Path:
+    import httpx
+
+    fixture = tmp_path / "pages.json"
+    monkeypatch.setenv("LGCOV_PAGE_FIXTURE", str(fixture))
+    if record:
+        monkeypatch.setenv("LGCOV_PAGE_RECORD", "1")
+    else:
+        monkeypatch.delenv("LGCOV_PAGE_RECORD", raising=False)
+    monkeypatch.delenv("LGCOV_PAGE_HASHES", raising=False)
+    monkeypatch.setattr(httpx, "Client", getter)
+    wrap_httpx_client()
+    return fixture
+
+
+def test_record_stable_2xx_pins_sha256(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    html = "<html><body><p>stable-article</p></body></html>"
+
+    class _Stable:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            self.n = 0
+
+        def get(self, url: str) -> object:
+            self.n += 1
+            return _Html(html)
+
+    fixture = _record_client(tmp_path, monkeypatch, _Stable, record=True)
+    import httpx
+
+    httpx.Client().get(PAGE)
+    pinned = load_page_fixture(fixture)
+    assert pinned[PAGE].status == 200
+    assert pinned[PAGE].sha256 is not None
+    assert pinned[PAGE].reason is None
+    dumped = fixture.read_text(encoding="utf-8")
+    assert "sha256" in dumped
+    assert "unstable" not in dumped
+    assert unstable_page_counts(fixture) == (0, 1)
+
+
+def test_record_disagreeing_2xx_pins_status_only_unstable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _Flip:
+        n = 0
+
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def get(self, url: str) -> object:
+            type(self).n += 1
+            body = "first-visible" if type(self).n == 1 else "second-visible"
+            return _Html(f"<html><body><p>{body}</p></body></html>")
+
+    fixture = _record_client(tmp_path, monkeypatch, _Flip, record=True)
+    import httpx
+
+    httpx.Client().get(PAGE)
+    assert _Flip.n == 2  # record-mode double-fetch
+    pinned = load_page_fixture(fixture)
+    assert pinned[PAGE].status == 200
+    assert pinned[PAGE].sha256 is None
+    assert pinned[PAGE].reason == "unstable"
+    dumped = json.loads(fixture.read_text(encoding="utf-8"))
+    entry = dumped["by_url"][PAGE]
+    assert "sha256" not in entry
+    assert entry == {"status": 200, "reason": "unstable"}
+    assert unstable_page_counts(fixture) == (1, 1)
+
+
+def test_replay_unstable_pin_checks_status_only() -> None:
+    live_a = PageFetch(200, _sha(b"now-one"))
+    live_b = PageFetch(200, _sha(b"now-two"))
+    pin = PageFetch(200, None, "unstable")
+    fixture = {PAGE: pin}
+    assert (
+        invalid_page_reasons(
+            base={PAGE: live_a}, head={PAGE: live_b}, fixture=fixture, recording=False
+        )
+        == ()
+    )
+    closed = invalid_page_reasons(
+        base={PAGE: PageFetch(403)},
+        head={PAGE: PageFetch(403)},
+        fixture=fixture,
+        recording=False,
+    )
+    assert any("status mismatch" in r and PAGE in r for r in closed)
+
+
+def test_record_403_is_not_unstable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    class _Forbidden:
+        n = 0
+
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def get(self, url: str) -> object:
+            type(self).n += 1
+            return _Html("forbidden", 403)
+
+    fixture = _record_client(tmp_path, monkeypatch, _Forbidden, record=True)
+    import httpx
+
+    httpx.Client().get(PAGE)
+    assert _Forbidden.n == 1
+    pinned = load_page_fixture(fixture)
+    assert pinned[PAGE] == PageFetch(403)
+    assert pinned[PAGE].sha256 is None
+    dumped = fixture.read_text(encoding="utf-8")
+    assert "sha256" not in dumped
+    assert "unstable" not in dumped
+    assert unstable_page_counts(fixture) == (0, 1)
+
+
+def test_replay_does_not_double_fetch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    class _Once:
+        n = 0
+
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def get(self, url: str) -> object:
+            type(self).n += 1
+            return _Html("<html><body><p>live</p></body></html>")
+
+    _record_client(tmp_path, monkeypatch, _Once, record=False)
+    import httpx
+
+    httpx.Client().get(PAGE)
+    assert _Once.n == 1

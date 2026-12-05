@@ -787,3 +787,18 @@ def test_grounding_reports_status_0_pages_next_to_recorded_empty() -> None:
     assert "- `p`: recorded-empty 3 of 7; pinned pages with status 0: 1 of 4" in md
     [saved] = json.loads(results_json([row]))["benchmarks"]
     assert (saved["pages_status_0"], saved["pages_total"]) == (1, 4)
+
+
+def test_grounding_reports_unstable_pages_and_partially_grounded() -> None:
+    row = replace(
+        _result("p", {"b"}, {"b"}),
+        grounding="partially grounded",
+        pages_unstable=1,
+        pages_total=4,
+    )
+    md = render_markdown([row], "lgcov bench", "2026-12-05")
+    assert "- `p`: grounding: partially grounded" in md
+    assert "- `p`: unstable pages: 1" in md
+    [saved] = json.loads(results_json([row]))["benchmarks"]
+    assert saved["grounding"] == "partially grounded"
+    assert saved["pages_unstable"] == 1
