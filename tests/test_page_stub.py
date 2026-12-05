@@ -1,17 +1,21 @@
-"""T291 G6: hash-compare live page fetches on pinned rows (no HTML cassette)."""
+"""T291/T292 G6: page pin hashes + offline body cache for replay (Rung 1e)."""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import socket
 from pathlib import Path
 
 import pytest
+from markdownify import markdownify
 
 from lgcov.page_stub import (
     CHANGED,
     PageFetch,
+    PageStubClosed,
     append_page_ledger,
+    cache_paths,
     default_page_fixture,
     invalid_page_reasons,
     load_page_fixture,
@@ -21,6 +25,7 @@ from lgcov.page_stub import (
     status_0_counts,
     unstable_page_counts,
     wrap_httpx_client,
+    write_page_cache,
 )
 from lgcov.search_stub import invalid_reasons
 
@@ -29,6 +34,12 @@ PAGE = "https://example.invalid/article"
 
 def _sha(body: bytes) -> str:
     return hashlib.sha256(body).hexdigest()
+
+
+def _md_sha(html: str) -> str:
+    converted = markdownify(html)
+    assert isinstance(converted, str)
+    return hashlib.sha256(converted.encode("utf-8")).hexdigest()
 
 
 def test_page_fixture_seed_is_empty_by_url() -> None:
@@ -103,8 +114,13 @@ def test_fetch_that_raises_is_recorded_as_status_0(
     import httpx
 
     ledger = tmp_path / "pages.jsonl"
+    fixture = tmp_path / "pages.json"
+    cache = tmp_path / "page-cache"
+    cache.mkdir()
     monkeypatch.setenv("LGCOV_PAGE_HASHES", str(ledger))
-    monkeypatch.delenv("LGCOV_PAGE_RECORD", raising=False)
+    monkeypatch.setenv("LGCOV_PAGE_FIXTURE", str(fixture))
+    monkeypatch.setenv("LGCOV_PAGE_CACHE_DIR", str(cache))
+    monkeypatch.setenv("LGCOV_PAGE_RECORD", "1")
 
     class _Timeout:
         def __init__(self, *args: object, **kwargs: object) -> None:
@@ -118,6 +134,13 @@ def test_fetch_that_raises_is_recorded_as_status_0(
     with pytest.raises(httpx.ConnectTimeout):
         httpx.Client().get(PAGE)
     assert read_page_ledger(ledger) == {PAGE: PageFetch(0)}
+    _html, meta = cache_paths(PAGE, cache)
+    assert not _html.is_file()
+    assert meta.is_file()
+    saved: object = json.loads(meta.read_text(encoding="utf-8"))
+    assert isinstance(saved, dict)
+    assert saved["status"] == 0
+    assert "ConnectTimeout" in str(saved.get("exception"))
 
 
 def test_seed_200_replay_timeout_is_invalid_g6() -> None:
@@ -288,6 +311,12 @@ class _Html:
         self.status_code = status
         self.text = body
         self.content = body.encode("utf-8")
+        self.headers = {"content-type": "text/html; charset=utf-8"}
+        self.encoding = "utf-8"
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            raise RuntimeError(f"HTTP {self.status_code}")
 
 
 def _record_client(
@@ -296,7 +325,10 @@ def _record_client(
     import httpx
 
     fixture = tmp_path / "pages.json"
+    cache = tmp_path / "page-cache"
+    cache.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("LGCOV_PAGE_FIXTURE", str(fixture))
+    monkeypatch.setenv("LGCOV_PAGE_CACHE_DIR", str(cache))
     if record:
         monkeypatch.setenv("LGCOV_PAGE_RECORD", "1")
     else:
@@ -305,6 +337,20 @@ def _record_client(
     monkeypatch.setattr(httpx, "Client", getter)
     wrap_httpx_client()
     return fixture
+
+
+def _seed_cache(tmp_path: Path, url: str, html: str, *, status: int = 200) -> Path:
+    cache = tmp_path / "page-cache"
+    cache.mkdir(parents=True, exist_ok=True)
+
+    class _Resp:
+        status_code = status
+        text = html
+        headers = {"content-type": "text/html; charset=utf-8"}
+        encoding = "utf-8"
+
+    write_page_cache(url, _Resp(), cache)
+    return cache
 
 
 def test_record_stable_2xx_pins_sha256(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -407,7 +453,9 @@ def test_record_403_is_not_unstable(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert unstable_page_counts(fixture) == (0, 1)
 
 
-def test_replay_does_not_double_fetch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_replay_never_calls_inner_get(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    html = "<html><body><p>cached-article</p></body></html>"
+
     class _Once:
         n = 0
 
@@ -416,10 +464,291 @@ def test_replay_does_not_double_fetch(tmp_path: Path, monkeypatch: pytest.Monkey
 
         def get(self, url: str) -> object:
             type(self).n += 1
-            return _Html("<html><body><p>live</p></body></html>")
+            raise AssertionError("replay must not call live get")
 
-    _record_client(tmp_path, monkeypatch, _Once, record=False)
+    fixture = _record_client(tmp_path, monkeypatch, _Once, record=False)
+    fixture.write_text(
+        json.dumps({"by_url": {PAGE: {"status": 200, "sha256": _md_sha(html)}}}) + "\n",
+        encoding="utf-8",
+    )
+    _seed_cache(tmp_path, PAGE, html)
+    import httpx
+
+    response = httpx.Client().get(PAGE)
+    assert _Once.n == 0
+    assert response.status_code == 200
+    assert response.text == html
+
+
+def test_replay_unknown_url_is_page_stub_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _Live:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def get(self, url: str) -> object:
+            raise AssertionError("replay must not call live get")
+
+    fixture = _record_client(tmp_path, monkeypatch, _Live, record=False)
+    fixture.write_text(json.dumps({"by_url": {}}) + "\n", encoding="utf-8")
+    import httpx
+
+    with pytest.raises(PageStubClosed, match="not in the fixture"):
+        httpx.Client().get(PAGE)
+
+
+def test_replay_missing_cache_is_invalid_g6(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    html = "<html><body><p>seed</p></body></html>"
+
+    class _Live:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def get(self, url: str) -> object:
+            raise AssertionError("replay must not call live get")
+
+    fixture = _record_client(tmp_path, monkeypatch, _Live, record=False)
+    pin_sha = _md_sha(html)
+    fixture.write_text(
+        json.dumps({"by_url": {PAGE: {"status": 200, "sha256": pin_sha}}}) + "\n",
+        encoding="utf-8",
+    )
+    import httpx
+
+    with pytest.raises(PageStubClosed, match="missing from cache"):
+        httpx.Client().get(PAGE)
+    ledger = tmp_path / "pages.jsonl"
+    monkeypatch.setenv("LGCOV_PAGE_HASHES", str(ledger))
+    # Re-wrap after env change so observe hits the ledger on the next get.
+    monkeypatch.setattr(httpx, "Client", _Live)
+    wrap_httpx_client()
+    with pytest.raises(PageStubClosed):
+        httpx.Client().get(PAGE)
+    observed = read_page_ledger(ledger)
+    reasons = invalid_page_reasons(
+        base=observed, head=observed, fixture={PAGE: PageFetch(200, pin_sha)}, recording=False
+    )
+    assert any("G6" in r and PAGE in r for r in reasons)
+
+
+def test_replay_tampered_cache_is_invalid_g6(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed = "<html><body><p>seed-article</p></body></html>"
+    tampered = "<html><body><p>tampered-article</p></body></html>"
+
+    class _Live:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def get(self, url: str) -> object:
+            raise AssertionError("replay must not call live get")
+
+    fixture = _record_client(tmp_path, monkeypatch, _Live, record=False)
+    pin_sha = _md_sha(seed)
+    fixture.write_text(
+        json.dumps({"by_url": {PAGE: {"status": 200, "sha256": pin_sha}}}) + "\n",
+        encoding="utf-8",
+    )
+    _seed_cache(tmp_path, PAGE, tampered)
+    ledger = tmp_path / "pages.jsonl"
+    monkeypatch.setenv("LGCOV_PAGE_HASHES", str(ledger))
+    import httpx
+
+    monkeypatch.setattr(httpx, "Client", _Live)
+    wrap_httpx_client()
+    response = httpx.Client().get(PAGE)
+    assert response.text == tampered
+    observed = read_page_ledger(ledger)
+    reasons = invalid_page_reasons(
+        base=observed, head=observed, fixture={PAGE: PageFetch(200, pin_sha)}, recording=False
+    )
+    assert any("hash mismatch" in r and PAGE in r for r in reasons)
+
+
+def test_record_writes_raw_html_cache_not_fixture_body(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    html = "<html><body><p>stable-article</p></body></html>"
+
+    class _Stable:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def get(self, url: str) -> object:
+            return _Html(html)
+
+    fixture = _record_client(tmp_path, monkeypatch, _Stable, record=True)
     import httpx
 
     httpx.Client().get(PAGE)
-    assert _Once.n == 1
+    dumped = fixture.read_text(encoding="utf-8")
+    assert "sha256" in dumped
+    assert "stable-article" not in dumped
+    assert "<html" not in dumped
+    html_path, meta_path = cache_paths(PAGE, tmp_path / "page-cache")
+    assert html_path.read_text(encoding="utf-8") == html
+    meta: object = json.loads(meta_path.read_text(encoding="utf-8"))
+    assert isinstance(meta, dict)
+    assert meta["status"] == 200
+    assert "stable-article" not in meta_path.read_text(encoding="utf-8")
+
+
+def test_record_keeps_first_body_when_unstable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _Flip:
+        n = 0
+
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def get(self, url: str) -> object:
+            type(self).n += 1
+            body = "first-visible" if type(self).n == 1 else "second-visible"
+            return _Html(f"<html><body><p>{body}</p></body></html>")
+
+    fixture = _record_client(tmp_path, monkeypatch, _Flip, record=True)
+    import httpx
+
+    first = httpx.Client().get(PAGE)
+    assert _Flip.n == 2
+    assert "first-visible" in first.text
+    html_path, _meta = cache_paths(PAGE, tmp_path / "page-cache")
+    assert "first-visible" in html_path.read_text(encoding="utf-8")
+    assert "second-visible" not in html_path.read_text(encoding="utf-8")
+    assert load_page_fixture(fixture)[PAGE].reason == "unstable"
+
+
+def test_gitignore_covers_page_cache_dir() -> None:
+    text = Path(__file__).resolve().parents[1].joinpath(".gitignore").read_text(encoding="utf-8")
+    assert ".lgcov/" in text
+    assert "page-cache" in text
+
+
+def test_replay_status_0_reraises_recorded_exception(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import httpx
+
+    class _Live:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def get(self, url: str) -> object:
+            raise AssertionError("replay must not call live get")
+
+    fixture = _record_client(tmp_path, monkeypatch, _Live, record=False)
+    fixture.write_text(json.dumps({"by_url": {PAGE: {"status": 0}}}) + "\n", encoding="utf-8")
+    _html, meta = cache_paths(PAGE, tmp_path / "page-cache")
+    meta.write_text(
+        json.dumps({"status": 0, "exception": "httpx.ConnectTimeout"}) + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(httpx.ConnectTimeout):
+        httpx.Client().get(PAGE)
+
+
+def test_replay_403_returns_recorded_status(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _Live:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def get(self, url: str) -> object:
+            raise AssertionError("replay must not call live get")
+
+    fixture = _record_client(tmp_path, monkeypatch, _Live, record=False)
+    fixture.write_text(json.dumps({"by_url": {PAGE: {"status": 403}}}) + "\n", encoding="utf-8")
+    _seed_cache(tmp_path, PAGE, "forbidden-body", status=403)
+    import httpx
+
+    response = httpx.Client().get(PAGE)
+    assert response.status_code == 403
+    assert response.text == "forbidden-body"
+
+
+def test_agent_page_fetch_record_replay_text_is_byte_identical(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Parity: markdownify(response.text) after record then replay is byte-identical."""
+    html = (
+        "<html><head><meta charset='utf-8'></head>"
+        "<body><h1>Article</h1><p>Visible copy.</p>"
+        "<script>document.cookie='x'</script></body></html>"
+    )
+
+    class _Stable:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def get(self, url: str) -> object:
+            return _Html(html)
+
+    def _agent_path() -> str:
+        import httpx
+
+        with httpx.Client(timeout=10.0) as client:
+            response = client.get(PAGE)
+            response.raise_for_status()
+            converted = markdownify(response.text)
+            assert isinstance(converted, str)
+            return converted
+
+    _record_client(tmp_path, monkeypatch, _Stable, record=True)
+    recorded = _agent_path()
+    assert "Visible copy" in recorded
+
+    class _Blocked:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def get(self, url: str) -> object:
+            raise AssertionError("replay must not call live get")
+
+    _record_client(tmp_path, monkeypatch, _Blocked, record=False)
+    replayed = _agent_path()
+    assert replayed == recorded
+    assert replayed.encode("utf-8") == recorded.encode("utf-8")
+
+
+def test_replay_with_network_blocked_stays_valid(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    html = "<html><body><p>offline-ok</p></body></html>"
+    pin_sha = _md_sha(html)
+
+    class _Blocked:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def get(self, url: str) -> object:
+            raise AssertionError("replay must not call live get")
+
+    def _no_network(*args: object, **kwargs: object) -> object:
+        raise AssertionError("socket must stay idle during page replay")
+
+    fixture = _record_client(tmp_path, monkeypatch, _Blocked, record=False)
+    fixture.write_text(
+        json.dumps({"by_url": {PAGE: {"status": 200, "sha256": pin_sha}}}) + "\n",
+        encoding="utf-8",
+    )
+    _seed_cache(tmp_path, PAGE, html)
+    ledger = tmp_path / "pages.jsonl"
+    monkeypatch.setenv("LGCOV_PAGE_HASHES", str(ledger))
+    monkeypatch.setattr(socket, "socket", _no_network)
+    import httpx
+
+    monkeypatch.setattr(httpx, "Client", _Blocked)
+    wrap_httpx_client()
+    response = httpx.Client().get(PAGE)
+    assert response.text == html
+    observed = read_page_ledger(ledger)
+    reasons = invalid_page_reasons(
+        base=observed, head=observed, fixture={PAGE: PageFetch(200, pin_sha)}, recording=False
+    )
+    assert reasons == ()

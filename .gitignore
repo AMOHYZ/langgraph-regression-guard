@@ -219,7 +219,7 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-# lgcov local metrics / cache
+# lgcov local metrics / cache (includes page-cache/ for T292 Rung 1e raw HTML bodies)
 .lgcov/
 
 # T198: live LangSmith trace smoke output (never commit trace contents)
