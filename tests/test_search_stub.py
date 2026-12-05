@@ -370,8 +370,10 @@ def test_bench_side_installs_the_search_stub_before_load_graph() -> None:
 
 def test_grounding_json_keeps_the_status_0_page_count(tmp_path: Path) -> None:
     path = tmp_path / "grounding.json"
-    write_grounding(path, SearchGrounding(pages_status_0=1, pages_total=3))
+    write_grounding(path, SearchGrounding(pages_status_0=1, pages_total=3, pages_unstable=2))
     raw: object = json.loads(path.read_text(encoding="utf-8"))
     assert isinstance(raw, dict) and (raw["pages_status_0"], raw["pages_total"]) == (1, 3)
+    assert raw["pages_unstable"] == 2
     saved = read_grounding(path)
     assert saved is not None and (saved.pages_status_0, saved.pages_total) == (1, 3)
+    assert saved.pages_unstable == 2

@@ -485,6 +485,27 @@ def test_reused_keep_folder_starts_with_no_search_misses(
     assert isinstance(saved, dict) and (saved["pages_status_0"], saved["pages_total"]) == (1, 2)
 
 
+@pytest.mark.slow
+def test_unstable_page_pin_stays_valid_when_live_hash_differs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture = {"by_url": {PAGE_URL: {"status": 200, "reason": "unstable"}}}
+    folder = _page_row(tmp_path, monkeypatch, fixture, "mismatch")
+    keep = tmp_path / "kept"
+    code, results, md = _bench(tmp_path, str(folder), "--keep-runs", str(keep), "--live")
+    row = _rows(results)[LDR81]
+    assert code == 0
+    assert row["invalid"] == []
+    assert row["grounding"] == "partially grounded"
+    assert row["pages_unstable"] == 1
+    assert "unstable pages: 1" in md
+    assert "partially grounded" in md
+    assert "## INVALID" not in md
+    saved: object = json.loads((keep / LDR81 / "grounding.json").read_text(encoding="utf-8"))
+    assert isinstance(saved, dict)
+    assert saved["pages_unstable"] == 1
+
+
 def test_from_runs_page_hash_mismatch_is_invalid(tmp_path: Path) -> None:
     copied = tmp_path / "runs"
     shutil.copytree(SAVED_RUNS, copied)

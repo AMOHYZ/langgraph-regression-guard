@@ -229,6 +229,7 @@ from lgcov.page_stub import (
     page_record_enabled,
     read_page_ledger,
     status_0_counts,
+    unstable_page_counts,
 )
 from lgcov.pools import (
     DEFAULT_GATE,
@@ -3924,8 +3925,12 @@ def _pin_counts(b: Benchmark) -> tuple[int, int]:
     return recorded_empty_counts(fixture)
 
 
-def _page_counts(b: Benchmark) -> tuple[int, int]:
-    return status_0_counts() if should_pin(b.name) else (0, 0)
+def _page_counts(b: Benchmark) -> tuple[int, int, int]:
+    if not should_pin(b.name):
+        return 0, 0, 0
+    zero, pinned = status_0_counts()
+    unstable, _ = unstable_page_counts()
+    return zero, pinned, unstable
 
 
 def _with_grounding(
@@ -3965,15 +3970,19 @@ def _with_grounding(
         base = _error_row(b, "bench produced no row", seconds)
     else:
         base = row
+    label = note
+    if should_pin(b.name) and not reasons and grounding.pages_unstable and not note:
+        label = "partially grounded"
     return replace(
         base,
         invalid=reasons,
         search_misses=grounding.misses,
-        grounding=note,
+        grounding=label,
         recorded_empty=grounding.recorded_empty,
         recorded_total=grounding.recorded_total,
         pages_status_0=grounding.pages_status_0,
         pages_total=grounding.pages_total,
+        pages_unstable=grounding.pages_unstable,
     )
 
 
@@ -4147,14 +4156,14 @@ def _bench_saved(b: Benchmark, folder: Path) -> Result:
         folder / "search-misses.jsonl"
     )
     empty, total = _pin_counts(b)
-    zero, pinned = _page_counts(b)
+    zero, pinned, unstable = _page_counts(b)
     saved = read_grounding(folder / b.name / "grounding.json")
     if saved is None:
         note = "not re-checked (saved runs)" if should_pin(b.name) else "not checked"
         return _with_grounding(
             b,
             row,
-            SearchGrounding(misses, 0, empty, total, (), (), (), zero, pinned),
+            SearchGrounding(misses, 0, empty, total, (), (), (), zero, pinned, unstable),
             perf_counter() - start,
             note=note,
         )
@@ -4168,6 +4177,7 @@ def _bench_saved(b: Benchmark, folder: Path) -> Result:
         saved.page_hashes_head,
         saved.pages_status_0 or zero,
         saved.pages_total or pinned,
+        saved.pages_unstable or unstable,
     )
     return _with_grounding(b, row, grounding, perf_counter() - start, recording=False)
 

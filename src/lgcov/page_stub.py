@@ -3,8 +3,10 @@
 Live `httpx.Client.get` / `fetch_raw_content` still hit the network. This records
 `status` and, for 2xx, `sha256` of utf-8 `markdownify(response.text)` (same as
 `ollama_deep_researcher.utils.fetch_raw_content`) *before* the agent swallows a 403.
-Replay compares base vs head and, when present, `tests/fixtures/pages/…`. No HTML
-bodies are stored. Wrap `httpx.Client` in `maybe_install_from_env` before `_load_graph`.
+Replay fetches live again and compares status/hash against `tests/fixtures/pages/…`;
+it does not serve HTML from the fixture. Wrap `httpx.Client` in `maybe_install_from_env`
+before `_load_graph`. Record mode (`LGCOV_PAGE_RECORD`) fetches each 2xx URL twice; a
+hash disagreement pins `{status, reason: unstable}` with no sha256.
 """
 
 from __future__ import annotations
@@ -24,12 +26,14 @@ PAGE_FIXTURE_ENV = "LGCOV_PAGE_FIXTURE"
 PAGE_HASHES_ENV = "LGCOV_PAGE_HASHES"
 BENCH_SIDE_ENV = "LGCOV_BENCH_SIDE"
 CHANGED = -1  # a side's ledger saw this URL answer differently across its own fetches
+UNSTABLE = "unstable"
 
 
 @dataclass(frozen=True)
 class PageFetch:
     status: int
     sha256: str | None = None
+    reason: str | None = None
 
 
 def page_record_enabled() -> bool:
@@ -50,9 +54,15 @@ def _status_only(status: int) -> bool:
     return not (200 <= status < 300)
 
 
+def _status_only_pin(fetch: PageFetch) -> bool:
+    return fetch.reason == UNSTABLE or fetch.sha256 is None or _status_only(fetch.status)
+
+
 def fetch_json(fetch: PageFetch) -> dict[str, int | str]:
     body: dict[str, int | str] = {"status": fetch.status}
-    if fetch.sha256 is not None and not _status_only(fetch.status):
+    if fetch.reason is not None:
+        body["reason"] = fetch.reason
+    if fetch.sha256 is not None and not _status_only_pin(fetch):
         body["sha256"] = fetch.sha256
     return body
 
@@ -67,9 +77,11 @@ def parse_fetch(raw: object) -> PageFetch | None:
     status_raw = raw.get("status")
     if not isinstance(status_raw, int) or isinstance(status_raw, bool):
         return None
+    reason_raw = raw.get("reason")
+    reason = reason_raw if isinstance(reason_raw, str) else None
     sha_raw = raw.get("sha256")
-    sha = sha_raw if isinstance(sha_raw, str) else None
-    return PageFetch(status_raw, sha)
+    sha = None if reason == UNSTABLE else (sha_raw if isinstance(sha_raw, str) else None)
+    return PageFetch(status_raw, sha, reason)
 
 
 def parse_fetches(raw: object) -> tuple[tuple[str, PageFetch], ...]:
@@ -100,6 +112,12 @@ def status_0_counts(path: Path | None = None) -> tuple[int, int]:
     """Pinned pages whose fetch raised when recorded (status 0), and all pinned pages."""
     pinned = load_page_fixture(path)
     return sum(1 for f in pinned.values() if f.status == 0), len(pinned)
+
+
+def unstable_page_counts(path: Path | None = None) -> tuple[int, int]:
+    """Pinned 2xx pages whose two record-mode fetches disagreed, and all pinned pages."""
+    pinned = load_page_fixture(path)
+    return sum(1 for f in pinned.values() if f.reason == UNSTABLE), len(pinned)
 
 
 def append_page_ledger(path: Path, url: str, fetch: PageFetch) -> None:
@@ -150,7 +168,11 @@ def _maybe_record_fixture(url: str, fetch: PageFetch) -> None:
         return
     path = Path(os.environ.get(PAGE_FIXTURE_ENV) or default_page_fixture())
     by_url = load_page_fixture(path)
-    if url in by_url:
+    existing = by_url.get(url)
+    if existing is not None:
+        if fetch.reason == UNSTABLE and existing.reason != UNSTABLE:
+            by_url[url] = PageFetch(fetch.status, None, UNSTABLE)
+            _write_fixture(path, by_url)
         return
     by_url[url] = fetch
     _write_fixture(path, by_url)
@@ -168,15 +190,22 @@ def _digest(response: object, status: int) -> str | None:
     return hashlib.sha256(converted.encode("utf-8")).hexdigest()
 
 
-def observe_response(url: str, response: object, ledger: Path | None = None) -> PageFetch:
+def _fetch_from_response(response: object) -> PageFetch:
     status_raw = getattr(response, "status_code", 0)
     status = status_raw if isinstance(status_raw, int) and not isinstance(status_raw, bool) else 0
-    fetch = PageFetch(status, _digest(response, status))
+    return PageFetch(status, _digest(response, status))
+
+
+def observe_fetch(url: str, fetch: PageFetch, ledger: Path | None = None) -> PageFetch:
     path = ledger if ledger is not None else _ledger_path()
     if path is not None:
         append_page_ledger(path, url, fetch)
     _maybe_record_fixture(url, fetch)
     return fetch
+
+
+def observe_response(url: str, response: object, ledger: Path | None = None) -> PageFetch:
+    return observe_fetch(url, _fetch_from_response(response), ledger)
 
 
 def invalid_page_reasons(
@@ -209,6 +238,9 @@ def invalid_page_reasons(
         if left.status != right.status:
             add(f"G6: page status drifted `{url}`: {left.status} vs {right.status}")
             continue
+        recorded = None if fixture is None else fixture.get(url)
+        if recorded is not None and _status_only_pin(recorded):
+            continue
         if not _status_only(left.status) and left.sha256 != right.sha256:
             add(f"G6: page hash drifted `{url}`")
     if fixture is not None and not recording:
@@ -223,6 +255,8 @@ def invalid_page_reasons(
                     f"G6: page status mismatch vs fixture `{url}`: "
                     f"{fetch.status} vs {recorded.status}"
                 )
+                continue
+            if _status_only_pin(recorded):
                 continue
             if not _status_only(fetch.status) and fetch.sha256 != recorded.sha256:
                 add(f"G6: page hash mismatch vs fixture `{url}`")
@@ -259,7 +293,17 @@ def _wrap_client_class(live: type[object]) -> type[object]:
             except Exception:
                 observe_response(str(url), None)  # a timeout or DNS failure counts as status 0
                 raise
-            observe_response(str(url), response)
+            fetch = _fetch_from_response(response)
+            if page_record_enabled() and fetch.sha256 is not None:
+                try:
+                    second = getter(url, *args, **kwargs)
+                except Exception:
+                    pass
+                else:
+                    other = _fetch_from_response(second)
+                    if other.sha256 != fetch.sha256:
+                        fetch = PageFetch(fetch.status, None, UNSTABLE)
+            observe_fetch(str(url), fetch)
             return response
 
         def __getattr__(self, name: str) -> object:

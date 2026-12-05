@@ -577,6 +577,7 @@ class Result:
     recorded_total: int = 0
     pages_status_0: int = 0  # T291: pinned pages recorded as status 0 (reported only)
     pages_total: int = 0
+    pages_unstable: int = 0  # T292: 2xx pins whose two record fetches disagreed
 
     @property
     def pending(self) -> bool:
@@ -678,6 +679,8 @@ def render_markdown(results: Sequence[Result], command: str, date: str, source: 
         counts: list[str] = []
         if r.recorded_total:
             counts.append(f"recorded-empty {r.recorded_empty} of {r.recorded_total}")
+        if r.pages_unstable:
+            counts.append(f"unstable pages: {r.pages_unstable}")
         if r.pages_total:
             counts.append(f"pinned pages with status 0: {r.pages_status_0} of {r.pages_total}")
         if counts:
@@ -805,6 +808,7 @@ def results_json(results: Sequence[Result]) -> str:
                 "recorded_total": r.recorded_total,
                 "pages_status_0": r.pages_status_0,
                 "pages_total": r.pages_total,
+                "pages_unstable": r.pages_unstable,
             }
             for r in results
         ],
