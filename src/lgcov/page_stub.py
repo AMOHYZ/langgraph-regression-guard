@@ -392,13 +392,17 @@ def _cached_response(url: str, status: int, text: str, meta: Mapping[str, object
     if meta is not None:
         raw = meta.get("headers")
         if isinstance(raw, dict):
-            headers = {str(k): str(v) for k, v in raw.items() if isinstance(v, str)}
+            # Cached text is already decompressed. HTTPX rebuilds its UTF-8 body and length.
+            headers = {
+                str(name): value
+                for name, value in raw.items()
+                if isinstance(value, str)
+                and str(name).lower()
+                not in {"content-encoding", "content-length", "transfer-encoding"}
+            }
     request = httpx.Request("GET", url)
     response = httpx.Response(status, text=text, headers=headers, request=request)
-    if meta is not None:
-        encoding = meta.get("encoding")
-        if isinstance(encoding, str) and encoding:
-            response.encoding = encoding
+    response.encoding = "utf-8"
     return response
 
 
