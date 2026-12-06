@@ -178,6 +178,17 @@ is a declared prompt or model `change.json`, so a prompt swap can be gated witho
 node-function fingerprint. The sample report includes a 95% CI vs a margin and exit 0 / 1 /
 2 on that declared change. It is explicit that loops are turned away.
 
+**ReplayGate 0.1.1 refuses the standard ReAct loop.** [react-agent @ `1aed783`](https://github.com/langchain-ai/react-agent/blob/1aed783f714f37ede61c78101438775e2203a191/src/react_agent/graph.py#L99-L116) has `call_model → tools → call_model` and exited 2 at ingest. The [README](https://github.com/surajjunni/replaygate#what-it-supports) calls for “a simple one-way order (no loops)”.
+
+- [open_deep_research #163](https://github.com/langchain-ai/open_deep_research/pull/163) (base `f95d200`, head `6e312ee`): top-level ingest loaded 0 trajectories (exit 0). Ingest “loads that recording so ReplayGate can use it” per [Try it](https://github.com/surajjunni/replaygate#try-it). With the supervisor expanded, ingest printed “graph is cyclic; ReplayGate v1 supports DAG agents only” (exit 2).
+- [Demo PR #7](https://github.com/AMOHYZ/langgraph-regression-guard/pull/7) — **lgcov's own demo (home turf)**. Base `7f8b35e` and head `f629f59` are DAGs. Both tools used the same two cassette inputs and demo fake responses. Times are wall-clock medians of three runs on the same scratch Python, after setup.
+- ReplayGate returned **INCONCLUSIVE** (exit 2, **1.167 s**) with two usable trajectories against the default minimum of three. Its report named the declared change `respond`. Both answers differed under the scratch harness's exact-baseline-text evaluator.
+- lgcov returned **FAIL** on root drift (exit 1, **1.558 s**), naming `respond` as root in both cases. The run measured output drift.
+- ReplayGate used `trajectories.json` with declared dependencies (including initial `question` and optional lookup) and `change.json` with the target and new prompt. lgcov used a graph entry point and a base cassette. It located the changed node from cassette fingerprints.
+- ReplayGate commands in scratch: `python capture_topology.py` and `python prepare-demo.py` produced the JSON inputs. Then `replaygate ingest react-agent.json --db react-agent.db`, `replaygate ingest odr-163.json --db odr-163.db`, `replaygate ingest odr-163-expanded.json --db odr-163-expanded.db`, `replaygate ingest trajectories.json --db demo7.db`, then `python replaygate-demo.py` with its in-process backend contract and the demo fake.
+- lgcov commands: from base, `lgcov record --config ../lgcov.yaml --inputs ../inputs.json`. From head, `lgcov ci --config ../lgcov.yaml --base-dir ../base --report ../lgcov-N.md --metrics-out ../lgcov-N.jsonl --fail-on root-drift` for runs `N=1,2,3`.
+- Initial setup took 8.37 s for `pip install replaygate` and 38.74 s for `pip install langgraph==1.2.16 'langchain>=1.3.17' langchain-tavily langchain-mcp-adapters tavily-python aiohttp`. The shared venv also used `pip install markdownify` for lgcov. Keys were unset and the runs cost $0.
+
 - [Reenact](https://github.com/Manas-33/Reenact) (0.2.0, MIT): records model, tool and
   MCP calls once and replays the current code against them offline. On divergence it
   fails, flags or re-runs live (capped by `--max-live`), with blocking and advisory
