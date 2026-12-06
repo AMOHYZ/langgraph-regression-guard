@@ -35,10 +35,11 @@ runs from the timings above.
 Demo #7 used its original base `7f8b35ecb59d`, head `f629f5964ab3`, and the two
 cases in the base demo cassette. LDR-81 #81 used the refs and case in its
 [benchmark spec](benchmark/local-deep-researcher-81.yaml), pinned search, and the #295 page
-fixture and local cache. Grounding checks covered the served run and both live runs, with
-zero live searches and zero live page GETs.
-The demo uses a deterministic fake. LDR used local Ollama `llama3.2` with the agent's
-temperature 0 and the benchmark's fixed seed 0. API spend was $0.
+fixture and local cache. Grounding checks covered the served run and both live runs,
+with zero live searches and zero live page GETs. One of seven pinned pages was marked
+unstable, so the report labels LDR partially grounded.
+The demo uses a deterministic fake. LDR used local Ollama `llama3.2`. All 35 local chat
+requests used temperature 0 and seed 0. API spend was $0.
 
 With two demo cases and one LDR case, the Wilson intervals describe the observed
 invocations only, including correlated visits within the LDR loop. ReplayGate's published

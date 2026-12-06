@@ -4083,6 +4083,8 @@ def _bench_one(
                 base_names, head_names = (here / name for name in _NODES)
                 cases.write_text(json.dumps(list(b.cases)), encoding="utf-8")
                 pinned = _ldr81_search_env(b, here)
+                if miss_rate and pinned:
+                    pinned["LGCOV_BENCH_OLLAMA_SEED"] = pinned["LGCOV_OLLAMA_SEED"]
                 ledgers = ("page-hashes-base.jsonl", "page-hashes-head.jsonl")
                 for ledger in (*ledgers, "search-misses.jsonl", "search-live.jsonl", ERRORS_FILE):
                     (here / ledger).unlink(missing_ok=True)  # left by a run that failed early

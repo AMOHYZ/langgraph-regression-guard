@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -418,6 +419,39 @@ def test_the_side_says_why_it_can_t_import(
 def test_the_side_can_check_a_graph() -> None:
     from lgcov.bench_side import side_main
 
+    assert side_main(["check", f"{LINEAR / 'base.py'}:graph"]) == 0
+
+
+def test_miss_rate_pins_ollama_before_the_agent_imports_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lgcov.bench_side import side_main
+
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setenv("LGCOV_BENCH_OLLAMA_SEED", "17")
+    monkeypatch.delitem(sys.modules, "langchain_ollama", raising=False)
+    (tmp_path / "langchain_ollama.py").write_text("def ChatOllama(**kwargs): return kwargs\n")
+    graph = tmp_path / "agent.py"
+    graph.write_text(
+        "from langchain_ollama import ChatOllama\n"
+        'assert ChatOllama(temperature=0) == {"temperature": 0, "seed": 17}\n'
+        + (LINEAR / "base.py").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+
+    try:
+        assert side_main(["check", f"{graph}:graph"]) == 0
+    finally:
+        sys.modules.pop("langchain_ollama", None)
+
+
+def test_a_seed_setting_allows_a_graph_without_ollama(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from lgcov.bench_side import side_main
+
+    monkeypatch.setenv("LGCOV_BENCH_OLLAMA_SEED", "17")
+    monkeypatch.setitem(sys.modules, "langchain_ollama", None)
     assert side_main(["check", f"{LINEAR / 'base.py'}:graph"]) == 0
 
 
