@@ -21,7 +21,9 @@ On failure the last line of stderr says why. Exit CANT_IMPORT: the graph couldn'
 nothing ran. Exit 1: it failed later.
 """
 
+import importlib.util
 import json
+import os
 import sys
 from dataclasses import asdict
 from pathlib import Path
@@ -41,7 +43,8 @@ from lgcov.cassette import (
 from lgcov.cli import CANT_IMPORT, _load_graph, _say_replay_notes
 from lgcov.grounding_errors import start_case
 from lgcov.messages import encode
-from lgcov.search_stub import maybe_install_from_env
+from lgcov.miss_rate import trace
+from lgcov.search_stub import maybe_install_from_env, pin_ollama_seed
 from lgcov.snapshot import snapshot_from_compiled
 
 
@@ -64,10 +67,18 @@ def _probes(graph: object, recorded: list[Cassette], drifted: list[list[str]]) -
 def side_main(argv: list[str]) -> int:
     mode, target, *args = argv
     nodes = [a.removeprefix("--nodes=") for a in args if a.startswith("--nodes=")]  # T242
-    paths = [a for a in args if not a.startswith("--nodes=")]
+    miss_trace = next(
+        (a.removeprefix("--miss-trace=") for a in args if a.startswith("--miss-trace=")), None
+    )
+    paths = [a for a in args if not a.startswith(("--nodes=", "--miss-trace="))]
     live = paths[-1:] == ["--live"]  # T173: run every node, serve none
     maybe_install_from_env()
     try:
+        seed = os.environ.get("LGCOV_BENCH_OLLAMA_SEED")
+        if seed and importlib.util.find_spec("langchain_ollama") is not None:
+            # LDR binds ChatOllama with a from-import when its graph loads.
+            importlib.import_module("langchain_ollama")
+            pin_ollama_seed(int(seed))
         # Exception: importing user graph code can raise anything.
         graph = _load_graph(target)
     except Exception as exc:
@@ -97,6 +108,9 @@ def side_main(argv: list[str]) -> int:
                 _say_replay_notes(done)
             drifted = [[d.node for d in r.drifts] for r in done]
             Path(paths[1]).write_text(json.dumps(drifted), encoding="utf-8")
+            if miss_trace is not None:
+                observed = [[asdict(item) for item in trace(run)] for run in done]
+                Path(miss_trace).write_text(json.dumps(observed), encoding="utf-8")
             if len([p for p in paths if p != "--live"]) > 3:  # T162: the probes' file
                 start_case()
                 Path(paths[3]).write_text(json.dumps(_probes(graph, recorded, drifted)), "utf-8")

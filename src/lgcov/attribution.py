@@ -26,6 +26,8 @@ from pathlib import Path
 from statistics import fmean
 from typing import Literal
 
+from lgcov.miss_rate import MissRate
+from lgcov.miss_rate import render as render_miss_rates
 from lgcov.stats import wilson
 
 HARD_CASES = ("send_fanout", "subgraph", "loop")
@@ -578,6 +580,7 @@ class Result:
     pages_status_0: int = 0  # T291: pinned pages recorded as status 0 (reported only)
     pages_total: int = 0
     pages_unstable: int = 0  # T292: 2xx pins whose two record fetches disagreed
+    miss_rate: MissRate | None = None
 
     @property
     def pending(self) -> bool:
@@ -712,6 +715,9 @@ def render_markdown(results: Sequence[Result], command: str, date: str, source: 
         ]
     else:  # nothing scored: no aggregate to show
         lines += ["| **micro** | — | — | | | | |", "| **macro** | — | — | | | | |"]
+    misses = [(r.name, r.miss_rate) for r in results if r.miss_rate is not None]
+    if misses:
+        lines += ["", "## Served-node miss rate", "", render_miss_rates(misses)]
     pending = sum(r.status == PENDING_REVIEW for r in results)
     if pending:
         lines += [
@@ -809,6 +815,18 @@ def results_json(results: Sequence[Result]) -> str:
                 "pages_status_0": r.pages_status_0,
                 "pages_total": r.pages_total,
                 "pages_unstable": r.pages_unstable,
+                **(
+                    {
+                        "miss_rate": {
+                            **asdict(r.miss_rate),
+                            "compared": r.miss_rate.compared,
+                            "rate": r.miss_rate.rate,
+                            "wilson_95": r.miss_rate.interval,
+                        }
+                    }
+                    if r.miss_rate is not None
+                    else {}
+                ),
             }
             for r in results
         ],
