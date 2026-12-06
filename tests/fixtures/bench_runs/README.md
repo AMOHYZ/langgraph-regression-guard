@@ -12,3 +12,8 @@ one case). It drifts at `final_report_generation`, `research_supervisor`, `write
 `local-deep-researcher-81/` holds the T292 hashed strict replay, the per-side node lists,
 and `grounding.json` for offline G6 checks. `router_state` is hashed the same way as `input`.
 The [run notes](local-deep-researcher-81/README.md) give the source commit and live-probed scores.
+
+The historical LDR-81 pairs sit beside the current default. [#285](pr-285/local-deep-researcher-81/)
+is the original empty-fixture run. [T289 pass 2](runs-20261203-073719/local-deep-researcher-81/)
+is the 3 Dec run with the filled search fixture and live full-page fetches. Pass-2 validity and
+live-probe measurements come from the [raw local evidence](../../../docs/benchmark.md#pass-2-validity-checks).
