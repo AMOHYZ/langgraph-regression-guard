@@ -220,6 +220,7 @@ from lgcov.metrics import (
     record_to_json,
     summarize,
 )
+from lgcov.miss_rate import MissRate, measure, read_traces
 from lgcov.normalize import normalize
 from lgcov.page_stub import (
     BENCH_SIDE_ENV,
@@ -4039,6 +4040,7 @@ def _bench_one(
     live: bool = False,
     repeats: int = 0,
     live_probe: bool = False,
+    miss_rate: bool = False,
 ) -> Result:
     """Record the cases on base, replay head (unchanged nodes served, as `lgcov ci` does),
     and score lgcov's root / propagated labels. A benchmark that can't run says why.
@@ -4091,7 +4093,9 @@ def _bench_one(
                 _run_side(b, "base", base_root, "record", *recording)
                 base_runs = _text(saved)
                 base_files = {saved: base_runs, base_names: _text(base_names)}
-                replaying = [head_target, str(saved), str(drifted), str(fresh), str(probed)]
+                replaying = [head_target, str(saved), str(drifted), str(fresh)]
+                served_trace = Path(tmp) / "served-trace.json"
+                replaying.append(f"--miss-trace={served_trace}" if miss_rate else str(probed))
                 replaying += [f"--nodes={head_names}", *(["--live"] if live else [])]
                 _run_side(b, "head", head_root, "replay", *replaying)
                 _put_back(base_files)  # base's repeats read them next
@@ -4101,7 +4105,7 @@ def _bench_one(
                 heads = _load_runs(str(fresh))
                 nodes: list[list[str]] = json.loads(drifted.read_text(encoding="utf-8"))
                 drifts = [[Drift(n, None, None) for n in names] for names in nodes]
-                raw = json.loads(probed.read_text(encoding="utf-8"))
+                raw = {} if miss_rate else json.loads(probed.read_text(encoding="utf-8"))
                 probes = {n: Probe(drifted, why) for n, (drifted, why) in raw.items()}
                 firsts = (
                     {_run_root(r, d) for r, d in zip(runs, drifts, strict=True)} if live else set()
@@ -4115,6 +4119,9 @@ def _bench_one(
                 row = _labelled(
                     b, (runs, heads), drifts, probes, perf_counter() - start, noise, graphs
                 )
+                if miss_rate:
+                    measured = _bench_miss_rate(b, head_target, Path(tmp), saved, base_files)
+                    row = replace(row, miss_rate=measured)
                 unsure = {n for n, _ in row.inconclusive}
                 if live_probe and unsure:
                     sides = {"base": (base_root, base_target), "head": (head_root, head_target)}
@@ -4175,6 +4182,35 @@ def _bench_one(
         failed = getattr(exc, "stderr", "") or str(exc)
         error = f"infra: {type(exc).__name__}: {str(failed).strip()[:200]}"
         return _error_row(b, error, perf_counter() - start)
+
+
+def _bench_miss_rate(
+    b: Benchmark,
+    target: str,
+    tmp: Path,
+    saved: Path,
+    base_files: Mapping[Path, str | None],
+) -> MissRate:
+    """Reuse the base cassette and pinned ledgers for both independent head references."""
+    served = read_traces(tmp / "served-trace.json")
+    references = []
+    for trial in ("live-a", "live-b"):
+        _put_back(base_files)
+        trace_path = tmp / f"{trial}-trace.json"
+        _run_side(
+            b,
+            "head",
+            tmp / "head",
+            "replay",
+            target,
+            str(saved),
+            str(tmp / f"{trial}-drift"),
+            str(tmp / f"{trial}.json"),
+            f"--miss-trace={trace_path}",
+            "--live",
+        )
+        references.append(read_traces(trace_path))
+    return measure(served, references[0], references[1])
 
 
 def _bench_saved(b: Benchmark, folder: Path) -> Result:
@@ -4561,6 +4597,11 @@ def _bench_cmd(argv: list[str]) -> int:
     )
     ap.add_argument("--live", action="store_true", help="T173: head runs every node, serving none")
     ap.add_argument(
+        "--miss-rate",
+        action="store_true",
+        help="T284: compare serving on head with two full live head runs of the same base cases",
+    )
+    ap.add_argument(
         "--from-runs",
         metavar="DIR",
         help="T162: score the runs --keep-runs saved in DIR instead of running the agent",
@@ -4589,6 +4630,19 @@ def _bench_cmd(argv: list[str]) -> int:
         "no agent runs",
     )
     args = ap.parse_args(argv)
+    if args.miss_rate and (
+        args.live
+        or args.from_runs
+        or args.noise_repeats
+        or args.live_probe
+        or args.synthetic
+        or args.fill_real_prs
+    ):
+        print(
+            "lgcov bench: --miss-rate runs its own served and live replays of real benchmark rows",
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
     if args.fill_real_prs:
         if (
             args.synthetic
@@ -4676,14 +4730,25 @@ def _bench_cmd(argv: list[str]) -> int:
             else:
                 one = pending_result(b) if b.status else None
                 results.append(
-                    one or _bench_one(b, keep, args.live, args.noise_repeats, args.live_probe)
+                    one
+                    or _bench_one(
+                        b, keep, args.live, args.noise_repeats, args.live_probe, args.miss_rate
+                    )
                 )
         except _CantImport as exc:
             print(f"lgcov bench: {b.name}: {exc}", file=sys.stderr)
             results.append(_error_row(b, f"infra: {str(exc)[:200]}", 0.0))
             code = EXIT_ERROR
     saved = [f"--from-runs {args.from_runs}"] if args.from_runs else []
-    command = " ".join(["lgcov bench", str(folder), *(f"--only {n}" for n in args.only), *saved])
+    command = " ".join(
+        [
+            "lgcov bench",
+            str(folder),
+            *(f"--only {n}" for n in args.only),
+            *saved,
+            *(["--miss-rate"] if args.miss_rate else []),
+        ]
+    )
     source = f"the {len(results)} benchmark file{'' if len(results) == 1 else 's'} in `{folder}`"
     md = render_markdown(results, command, datetime.now(UTC).date().isoformat(), source)
     for path, text in ((Path(args.out), md), (Path(args.json), results_json(results))):
@@ -4692,7 +4757,7 @@ def _bench_cmd(argv: list[str]) -> int:
     print(md, end="")
     if keep is not None:
         print(f"lgcov bench: runs kept in {keep}", file=sys.stderr)
-    if any(r.invalid for r in results):
+    if any(r.invalid or (args.miss_rate and not r.pending and r.error) for r in results):
         return EXIT_ERROR
     return code
 
