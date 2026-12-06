@@ -1,0 +1,113 @@
+{
+ "runs": [
+  {
+   "inputs": {},
+   "steps": [
+    {
+     "code": "4972da03d536a3be",
+     "input": "458e358e53a74d69",
+     "node": "generate_query",
+     "output": "877ed16ab922e75c"
+    },
+    {
+     "code": "6c1b8a069c7cb5f3",
+     "input": "c7c7078967844846",
+     "node": "web_research",
+     "output": "62ca1c95630f4396"
+    },
+    {
+     "code": "4215326320d518c8",
+     "input": "d0e5765245c6e668",
+     "node": "summarize_sources",
+     "output": "cf7d997e638919c9"
+    },
+    {
+     "code": "8dc453a9287754dc",
+     "input": "c2e1ed0f5490cade",
+     "node": "reflect_on_summary",
+     "output": "7364d9462b5ede09",
+     "routed": [
+      "web_research"
+     ],
+     "router": "2ed4480de1004c07",
+     "router_state": "42d1a566ca1ff4ab"
+    },
+    {
+     "code": "6c1b8a069c7cb5f3",
+     "input": "42d1a566ca1ff4ab",
+     "node": "web_research",
+     "output": "8f75e2ebaf3d4fbd"
+    },
+    {
+     "code": "4215326320d518c8",
+     "input": "67d9a04906275da2",
+     "node": "summarize_sources",
+     "output": "1bb20f1b23882df8"
+    },
+    {
+     "code": "8dc453a9287754dc",
+     "input": "ef9c37f1e3e747d5",
+     "node": "reflect_on_summary",
+     "output": "5bbd1787e946960d",
+     "routed": [
+      "web_research"
+     ],
+     "router": "2ed4480de1004c07",
+     "router_state": "de8071ad3a397382"
+    },
+    {
+     "code": "6c1b8a069c7cb5f3",
+     "input": "de8071ad3a397382",
+     "node": "web_research",
+     "output": "8c6f953db81db53b"
+    },
+    {
+     "code": "4215326320d518c8",
+     "input": "65ec15c6873ce8b1",
+     "node": "summarize_sources",
+     "output": "1bb20f1b23882df8"
+    },
+    {
+     "code": "8dc453a9287754dc",
+     "input": "65ec15c6873ce8b1",
+     "node": "reflect_on_summary",
+     "output": "5bbd1787e946960d",
+     "routed": [
+      "web_research"
+     ],
+     "router": "2ed4480de1004c07",
+     "router_state": "65ec15c6873ce8b1"
+    },
+    {
+     "code": "6c1b8a069c7cb5f3",
+     "input": "65ec15c6873ce8b1",
+     "node": "web_research",
+     "output": "c3e1f8d4cea8a07a"
+    },
+    {
+     "code": "4215326320d518c8",
+     "input": "14d163655526dadd",
+     "node": "summarize_sources",
+     "output": "1bb20f1b23882df8"
+    },
+    {
+     "code": "8dc453a9287754dc",
+     "input": "14d163655526dadd",
+     "node": "reflect_on_summary",
+     "output": "5bbd1787e946960d",
+     "routed": [
+      "finalize_summary"
+     ],
+     "router": "2ed4480de1004c07",
+     "router_state": "14d163655526dadd"
+    },
+    {
+     "code": "7b7c76ca16b11c33",
+     "input": "14d163655526dadd",
+     "node": "finalize_summary",
+     "output": "c0fe6331abeb039b"
+    }
+   ]
+  }
+ ]
+}

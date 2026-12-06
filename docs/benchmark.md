@@ -29,7 +29,7 @@ A row is **INVALID** (not scored, left out of micro/macro) only when it has a se
 - **Synthetic cases come from our own generator,** so they share its assumptions about what an edit looks like; real PRs (T171) are the check.
 - **Usage counts are pending.** Request, token and error counts for the `gpt-6-luna` runs and the pilot still have to come from the usage page: see [Cost per run](#cost-per-run).
 - **lgcov's root label needs recorded samples to separate model noise.** Base run against itself gave the same root and propagated labels as both #163 runs, so #163's 1 of 1 can't be told apart from model noise without `samples`, and real-PR root precision doesn't test the kill criterion yet: see [A/A noise floor](#aa-noise-floor). The gate reads base's recorded `samples` when present (T229). `lgcov bench --noise-repeats 3` gave no false alarm on one later base-against-base run ([A/A at K=3](#aa-at-k3)).
-- **gemini-fullstack-90 and gemini-fullstack-35 are still labelled, run not recorded.** #81 **Before** (30 Nov): root P 1/1, R 1/3, `finalize_summary` only. **#285 After was the no-search / empty-fixture path (do not treat as with-search)** (same 1/1 and 1/3). **After** (with-search stub, 7 queries, pass 2 VALID): root P/R/F1 1.00/1.00/1.00. Hashed `base.json`/`head.json` live under `tests/fixtures/bench_runs/local-deep-researcher-81/`; filled `tests/fixtures/search/local-deep-researcher-81.json`; `--from-runs` cannot `--live-probe`. This is one PR, so it is not precision evidence against the 80% kill line.
+- **gemini-fullstack-90 and gemini-fullstack-35 are still labelled, run not recorded.** #81 **Before** (30 Nov): root P 1/1, R 1/3, `finalize_summary` only. **#285 After was the no-search / empty-fixture path (do not treat as with-search)** (same 1/1 and 1/3). **After** (with-search stub, 7 queries, pass 2 VALID): root P/R/F1 1.00/1.00/1.00. Hashed pass-2 `base.json`/`head.json` live under `tests/fixtures/bench_runs/runs-20261203-073719/`; filled `tests/fixtures/search/local-deep-researcher-81.json`; `--from-runs` cannot `--live-probe`. This is one PR, so it is not precision evidence against the 80% kill line.
 
 ## Demo fixtures
 
@@ -333,7 +333,7 @@ uv run lgcov bench --synthetic
 This replaces only this section. Plain `lgcov bench` rewrites the whole file, so run this again after it.
 ## Real PRs
 
-A pilot, not a precision guarantee. Four yaml rows sit under [benchmark/](benchmark/): #163 plus three T171 packs promoted to `status: labels_reviewed`. **local-deep-researcher-81** is scored from the live Mac `lgcov bench --keep-runs` table (same process as keep-runs then score). Hashed `base.json`/`head.json` (T289) are in `tests/fixtures/bench_runs/local-deep-researcher-81/` so `--from-runs` can score offline; `--from-runs` cannot `--live-probe`. **#285 After was the no-search / empty-fixture path (do not treat as with-search)** (root P 1/1, R 1/3, `finalize_summary` only). This After is with-search (7-query stub, pass 2 VALID, RECORD unset): root P/R/F1 1.00/1.00/1.00, propagated 1.00; found roots `finalize_summary`, `reflect_on_summary`, `summarize_sources`. 30 Nov Before remains P 1.00 R 0.33. Do not invent keep-run JSON. **#163** is `abstained (precision undefined, recall 0/6)`, not failed: saved-run T162 named no root. gemini-fullstack-90 and gemini-fullstack-35 remain **labelled, run not recorded**. Narrative tables below stay hand-written. The first #163 hand run used `gpt-4.1`; the second, `gpt-6-luna`, is at the end.
+A pilot, not a precision guarantee. Four yaml rows sit under [benchmark/](benchmark/): #163 plus three T171 packs promoted to `status: labels_reviewed`. **local-deep-researcher-81** is scored from the live Mac `lgcov bench --keep-runs` table (same process as keep-runs then score). The [T289 hashed pair](../tests/fixtures/bench_runs/runs-20261203-073719/local-deep-researcher-81/) is archived beside the original [#285 pair](../tests/fixtures/bench_runs/pr-285/local-deep-researcher-81/). `--from-runs` can score the saved files offline; `--from-runs` cannot `--live-probe`. **#285 After was the no-search / empty-fixture path (do not treat as with-search)** (root P 1/1, R 1/3, `finalize_summary` only). This After is with-search (7-query stub, pass 2 VALID, RECORD unset): root P/R/F1 1.00/1.00/1.00, propagated 1.00; found roots `finalize_summary`, `reflect_on_summary`, `summarize_sources`. 30 Nov Before remains P 1.00 R 0.33. Do not invent keep-run JSON. **#163** is `abstained (precision undefined, recall 0/6)`, not failed: saved-run T162 named no root. gemini-fullstack-90 and gemini-fullstack-35 remain **labelled, run not recorded**. Narrative tables below stay hand-written. The first #163 hand run used `gpt-4.1`; the second, `gpt-6-luna`, is at the end.
 
 **Labels.** gemini-fullstack-90, gemini-fullstack-35, and local-deep-researcher-81: `labels: agent-panel-3 (single model family), unanimous on 13/13 nodes`. open_deep_research-163 keeps its existing human-reviewed labels ([open_deep_research-163.yaml](benchmark/open_deep_research-163.yaml)); that pack is not agent-panel-3.
 
@@ -361,7 +361,7 @@ Keep-runs table (not A/A):
 
 **A/A (not scored as #81):** `A/A pass: lgcov named no root`. Root 0.00/0.00, found root —, expected the three summary nodes. Inconclusive: `web_research` (`drifted with no changed node before it: a change outside node code, an edited recording, or a live call's variation`). Time 239.70 s. aa-runs dir existed.
 
-**Search stub (30 Nov / #285):** missed in practice. Both A/A and record still executed `with DDGS() as ddgs` in cloned `utils.py:175` on base and head. Head queries were not replayed from `tests/fixtures/search/local-deep-researcher-81.json` (empty `by_query`). **#285 After was the no-search / empty-fixture path (do not treat as with-search).** **This After (pass 2):** `by_query` has 7 DDG queries stubbed; fixture `misses` is the 3 queries that were absent from `by_query` and live-fetched in that record-mode process (call order; any `live()` return, including hits or `[]`) — replay uses only `by_query`, so `misses` is last-writer metadata, not unresolved-at-replay. Full-page fetches still live but byte-identical to seed (Ahmed G6b) — not cassette-replay of HTML. Page fetch 403/418 is separate.
+**Search stub (30 Nov / #285):** missed in practice. Both A/A and record still executed `with DDGS() as ddgs` in cloned `utils.py:175` on base and head. Head queries were not replayed from `tests/fixtures/search/local-deep-researcher-81.json` (empty `by_query`). **#285 After was the no-search / empty-fixture path (do not treat as with-search).** **This After (pass 2):** `by_query` has 7 DDG queries stubbed; fixture `misses` is the 3 queries that were absent from `by_query` and live-fetched in that record-mode process (call order; any `live()` return, including hits or `[]`) — replay uses only `by_query`, so `misses` is last-writer metadata, not unresolved-at-replay. Full pages were fetched live. The raw G6 checks below compared fetch failures and the page inputs consumed by `web_research` against the seed.
 
 **Misses on #81 (30 Nov / #285 empty-fixture; not this After):** (panel label vs lgcov verdict):
 
@@ -379,13 +379,40 @@ Hit (not a miss): `finalize_summary` panel root, lgcov root. Unaffected: `genera
 
 `--live-probe` is off by default. It re-runs only inconclusive nodes on recorded inputs (N=5, temperature 0 + `LGCOV_OLLAMA_SEED=0`). Decision: root if probe output differs from base beyond the A/A noise floor on the same inputs; propagated if probe on head-inputs matches base behaviour; still inconclusive if probe noise ≥ the drift.
 
-| | root precision | root recall |
+| Run | Root and propagated P/R/F1 | Evidence and limits |
 |---|---|---|
-| **Before** (30 Nov live keep-runs table, no live probe) | 1.00 (1/1) | 0.33 (1/3) |
-| **After (#285)** no-search / empty-fixture (do not treat as with-search) | 1.00 (1/1) | 0.33 (1/3) |
-| **After** (with-search stub, 7 queries, pass 2 VALID, RECORD unset) | 1.00 (3/3) | 1.00 (3/3) |
+| **Before** (30 Nov live keep-runs table, no live probe) | Root 1.00/0.33/0.50. Propagated 0.00/0.00/0.00. | Named only `finalize_summary`. |
+| **#285** empty-fixture path | Root P 1.00 (1/1) and R 0.33 (1/3). | [Original hashed pair](../tests/fixtures/bench_runs/pr-285/local-deep-researcher-81/). |
+| **#81 pass 2** (3 Dec, [hashed pair](../tests/fixtures/bench_runs/runs-20261203-073719/local-deep-researcher-81/)) | Root 1.00/1.00/1.00 (3/3), propagated 1.00/1.00/1.00 (1/1). A/A named no root. Live probe N=5, floor/drift: `reflect_on_summary` 0.000/0.722, `summarize_sources` 0.000/0.913, `web_research` 0.000/0.000. | One PR. Three of seven pinned search queries returned empty results. Full pages were fetched live. The [validity script](../scripts/check-ldr-81-pass2.py) returned VALID on local evidence and G6 confirmed identical page inputs. The committed fixture reproduces the G3 SHA-256 check. G1, G2, G3's log check, G4, G5, and both G6 checks require the raw local evidence. The committed hashes cannot reproduce G6 or the live probes. |
 
-This After: root P/R/F1 1.00/1.00/1.00, propagated 1.00; found roots `finalize_summary`, `reflect_on_summary`, `summarize_sources`. A/A: no root; `web_research` not inconclusive. Live-probe N=5: `reflect_on_summary` floor 0.000 drift 0.722; `summarize_sources` 0.000 / 0.913; `web_research` 0.000 / 0.000 (both LLM nodes settled; they were inconclusive on 30 Nov / empty-fixture). `--from-runs` cannot `--live-probe` (saved-run nodes read `not probed`). DDG queries stubbed; full-page fetches still live but byte-identical to seed (Ahmed G6b) — not cassette-replay of HTML. Search misses fail closed unless `LGCOV_SEARCH_RECORD=1` (only the first base record). A miss, live `DDGS()`, or G6 page status/hash drift on this pinned row is INVALID (see [Invalid rows](#invalid-rows-t291)). Pick B still fetches live pages; hash fixtures go INVALID as the web drifts.
+#### Pass-2 validity checks
+
+These are the historical T289 checks. The run's attribution table scored the named nodes against
+labels. It could still score a row when a caught exception or changed page input altered what the
+agent saw. The [validity script](../scripts/check-ldr-81-pass2.py) checked the following evidence
+separately.
+
+| Check | What it catches | Evidence |
+|---|---|---|
+| G1 | A strict search fixture miss, including an error swallowed by the agent. | Raw replay log. |
+| G2 | A different DuckDuckGo error, such as an upstream timeout. | Raw replay log. |
+| G3 | A modified fixture or a record-mode search-miss report during replay. | Committed fixture and pre-run SHA-256 for byte identity. Raw replay log for the report. |
+| G4 | An executed `web_research` query outside the fixture. A pinned empty result is allowed. | Raw replay runs and the committed fixture. |
+| G5 | A missing A/A or base/head row, or a run error in either row. | Raw replay log. |
+| G6a | Changed full-page fetch failures by URL and error between seed and replay. | Raw seed and replay logs. |
+| G6b | Changed query order or page inputs consumed by `web_research` on either side. | Raw A/A and base/head runs from seed and replay. |
+
+The archived pair can be rescored offline. `--from-runs` reports grounding as not re-checked
+for this archive and leaves live probes inconclusive. The [filled fixture](../tests/fixtures/search/local-deep-researcher-81.json)
+is already in-tree and matches both the recording worktree and the Desktop archive.
+
+```bash
+python3 -I scripts/check-ldr-81-pass2.py --fixture-only
+uv run lgcov bench docs/benchmark --only local-deep-researcher-81 \
+  --from-runs tests/fixtures/bench_runs/runs-20261203-073719
+# With the original local logs and the keep-run directories they reference:
+python3 -I scripts/check-ldr-81-pass2.py --raw /path/to/ldr-81-seed.log /path/to/ldr-81-replay.log
+```
 
 **T292 strict cache replay (5 Dec 2026, lgcov `889221ce`).** A/A named no root. The base/head run used pinned search and cached pages with zero live page GETs. Root and propagated P/R/F1 were 1.00/1.00/1.00, and live-probe drift matched Dec pass 2. The [hashed runs and grounding evidence](../tests/fixtures/bench_runs/local-deep-researcher-81/) support offline G6 checks with `--from-runs`. This single-PR result is insufficient to estimate precision.
 
@@ -417,7 +444,7 @@ There is no `lgcov bench --dry`. Closest offline check per unrecorded row: `lgco
 |---|---|---|---|
 | gemini-fullstack-90 | Google Gemini: `gemini-2.0-flash` (query + Google Search grounding), `gemini-2.5-flash-preview-04-17` (reflection), `gemini-2.5-pro-preview-05-06` (answer). Needs `GEMINI_API_KEY`. | no | ~$0.80–$2.00 (token + Search grounding; 3 initial queries, max 2 research loops, both sides) |
 | gemini-fullstack-35 | Same Gemini defaults and Search grounding as #90. | no | ~$0.80–$2.00 (same graph shape) |
-| local-deep-researcher-81 | Default `llm_provider: ollama`, `local_llm: llama3.2`, `search_api: duckduckgo`. LM Studio optional. | **yes** — recorded 2026-11-30 (Before) and pass 2 2026-12-03 (with-search After) on a personal Mac (`scripts/record-ldr-81.sh`); Ollama **$0** | **$0** LLM; After stubs DDG queries (7 in fixture); full-page fetches still live (byte-identical to seed, G6b). |
+| local-deep-researcher-81 | Default `llm_provider: ollama`, `local_llm: llama3.2`, `search_api: duckduckgo`. LM Studio optional. | **yes** — recorded 2026-11-30 (Before) and pass 2 2026-12-03 (with-search After) on a personal Mac (`scripts/record-ldr-81.sh`); Ollama **$0** | **$0** LLM; After stubs DDG queries (7 in fixture); full-page fetches ran live (matching page inputs in the raw G6b check). |
 
 ### Benchmark KPIs
 
