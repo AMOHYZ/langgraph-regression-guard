@@ -734,3 +734,241 @@ def test_from_runs_checks_saved_page_hashes_against_the_pin(
         assert row["invalid"] == [f"G6: page hash mismatch vs fixture `{PAGE_URL}`"]
         assert "## INVALID" in md
         assert "grounding: checked, VALID" not in md
+
+
+EXTRA_A = "https://example.invalid/extra-a"
+EXTRA_B = "https://example.invalid/extra-b"
+
+# Like PAGE_GRAPH, but returns response.text so the cassette JSON can round-trip.
+TEXT_PAGE_GRAPH = """\
+from typing import TypedDict
+import os
+
+import httpx
+from langgraph.graph import END, START, StateGraph
+
+
+def _fake_page(request: httpx.Request) -> httpx.Response:
+    mode = os.environ.get("LGCOV_PAGE_FAKE", "stable")
+    if mode == "403":
+        return httpx.Response(403, content=b"forbidden")
+    return httpx.Response(200, content=b"stable-body")
+
+
+class S(TypedDict, total=False):
+    url: str
+    body: object
+
+
+def fetch(state: S) -> S:
+    try:
+        transport = httpx.MockTransport(_fake_page)
+        with httpx.Client(transport=transport) as client:
+            response = client.get(state["url"])
+            response.raise_for_status()
+            return {"body": response.text}
+    except Exception:
+        return {"body": None}
+
+
+g = StateGraph(S)
+g.add_node("fetch", fetch)
+g.add_edge(START, "fetch")
+g.add_edge("fetch", END)
+graph = g.compile()
+"""
+
+SIDE_GRAPH = """\
+from typing import TypedDict
+import os
+
+import httpx
+from langgraph.graph import END, START, StateGraph
+
+
+def _fake_page(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(200, content=b"stable-body")
+
+
+class S(TypedDict, total=False):
+    url: str
+    body: object
+
+
+def fetch(state: S) -> S:
+    side = os.environ.get("LGCOV_BENCH_SIDE", "base")
+    urls = [state["url"]]
+    if side == "head":
+        urls.append("https://example.invalid/extra-a")
+    try:
+        transport = httpx.MockTransport(_fake_page)
+        with httpx.Client(transport=transport) as client:
+            bodies = []
+            for url in urls:
+                response = client.get(url)
+                response.raise_for_status()
+                bodies.append(response.text)
+            return {"body": bodies}
+    except Exception:
+        return {"body": None}
+
+
+g = StateGraph(S)
+g.add_node("fetch", fetch)
+g.add_edge(START, "fetch")
+g.add_edge("fetch", END)
+graph = g.compile()
+"""
+
+
+def _text_page_row(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    page_fixture: Mapping[str, object],
+    fake: str = "stable",
+) -> Path:
+    folder = _page_row(tmp_path, monkeypatch, page_fixture, fake)
+    for side in ("base", "head"):
+        (folder / f"{side}.py").write_text(TEXT_PAGE_GRAPH, encoding="utf-8")
+    return folder
+
+
+@pytest.mark.slow
+def test_fixture_pages_not_fetched_lists_unrequested_urls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = b"stable-body"
+    fixture = {
+        "by_url": {
+            PAGE_URL: {"status": 200, "sha256": _page_sha(body)},
+            EXTRA_A: {"status": 403},
+            EXTRA_B: {"status": 0},
+        }
+    }
+    folder = _text_page_row(tmp_path, monkeypatch, fixture)
+    _seed_page_body(tmp_path, PAGE_URL, body.decode("utf-8"))
+    keep = tmp_path / "kept"
+    code, results, md = _bench(tmp_path, str(folder), "--keep-runs", str(keep), "--live")
+    assert code == 0
+    row = _rows(results)[LDR81]
+    assert row["invalid"] == []
+    assert row["error"] == ""
+    assert row["pages_not_fetched_base"] == 2
+    assert row["pages_not_fetched_head"] == 2
+    assert "fixture pages not fetched: 2 (base) / 2 (head)" in md
+    saved: object = json.loads((keep / LDR81 / "grounding.json").read_text(encoding="utf-8"))
+    assert isinstance(saved, dict)
+    assert saved["pages_not_fetched"] == {"base": [EXTRA_A, EXTRA_B], "head": [EXTRA_A, EXTRA_B]}
+
+
+@pytest.mark.slow
+def test_fixture_pages_not_fetched_all_requested_is_zero(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = b"stable-body"
+    fixture = {"by_url": {PAGE_URL: {"status": 200, "sha256": _page_sha(body)}}}
+    folder = _text_page_row(tmp_path, monkeypatch, fixture)
+    _seed_page_body(tmp_path, PAGE_URL, body.decode("utf-8"))
+    code, results, md = _bench(tmp_path, str(folder), "--live")
+    assert code == 0
+    row = _rows(results)[LDR81]
+    assert row["error"] == ""
+    assert row["pages_not_fetched_base"] == 0
+    assert row["pages_not_fetched_head"] == 0
+    assert "fixture pages not fetched: 0 (base) / 0 (head)" in md
+
+
+@pytest.mark.slow
+def test_fixture_pages_not_fetched_differs_per_side(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = b"stable-body"
+    fixture = {
+        "by_url": {
+            PAGE_URL: {"status": 200, "sha256": _page_sha(body)},
+            EXTRA_A: {"status": 200, "sha256": _page_sha(body)},
+            EXTRA_B: {"status": 403},
+        }
+    }
+    folder = _text_page_row(tmp_path, monkeypatch, fixture)
+    for side in ("base", "head"):
+        (folder / f"{side}.py").write_text(SIDE_GRAPH, encoding="utf-8")
+    _seed_page_body(tmp_path, PAGE_URL, body.decode("utf-8"))
+    _seed_page_body(tmp_path, EXTRA_A, body.decode("utf-8"))
+    code, results, md = _bench(tmp_path, str(folder), "--live")
+    assert code == 0
+    row = _rows(results)[LDR81]
+    assert row["error"] == ""
+    assert row["pages_not_fetched_base"] == 2
+    assert row["pages_not_fetched_head"] == 1
+    assert "fixture pages not fetched: 2 (base) / 1 (head)" in md
+
+
+def test_unpinned_from_runs_has_no_pages_not_fetched_line(tmp_path: Path) -> None:
+    code, results, md = _bench(
+        tmp_path,
+        str(BENCH_DOCS),
+        "--only",
+        "open_deep_research-163",
+        "--from-runs",
+        str(SAVED_RUNS),
+    )
+    assert code == 0
+    row = _rows(results)["open_deep_research-163"]
+    assert row["grounding"] == "not checked"
+    assert row["pages_not_fetched_base"] is None
+    assert row["pages_not_fetched_legacy"] is False
+    assert "fixture pages not fetched" not in md
+
+
+@pytest.mark.slow
+def test_page_record_mode_omits_pages_not_fetched_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture = {
+        "by_url": {
+            PAGE_URL: {"status": 200, "sha256": _page_sha(b"stable-body")},
+            EXTRA_A: {"status": 403},
+        }
+    }
+    folder = _text_page_row(tmp_path, monkeypatch, fixture)
+    monkeypatch.setenv(PAGE_RECORD_ENV, "1")
+    keep = tmp_path / "kept"
+    code, results, md = _bench(tmp_path, str(folder), "--keep-runs", str(keep), "--live")
+    assert code == 0
+    row = _rows(results)[LDR81]
+    assert row["error"] == ""
+    assert row["pages_not_fetched_base"] is None
+    assert "fixture pages not fetched" not in md
+    saved: object = json.loads((keep / LDR81 / "grounding.json").read_text(encoding="utf-8"))
+    assert isinstance(saved, dict)
+    assert "pages_not_fetched" not in saved
+
+
+def test_from_runs_pages_not_fetched_key_present_shows_saved_counts(tmp_path: Path) -> None:
+    copied = tmp_path / "runs"
+    shutil.copytree(SAVED_RUNS, copied)
+    body = json.loads((copied / LDR81 / "grounding.json").read_text(encoding="utf-8"))
+    body["pages_not_fetched"] = {"base": [EXTRA_A, EXTRA_B, PAGE_URL], "head": []}
+    (copied / LDR81 / "grounding.json").write_text(json.dumps(body) + "\n", encoding="utf-8")
+    code, results, md = _bench(
+        tmp_path, str(BENCH_DOCS), "--only", LDR81, "--from-runs", str(copied)
+    )
+    assert code == 0
+    row = _rows(results)[LDR81]
+    assert row["grounding"] == "checked, VALID"
+    assert row["pages_not_fetched_base"] == 3
+    assert row["pages_not_fetched_head"] == 0
+    assert "fixture pages not fetched: 3 (base) / 0 (head)" in md
+
+
+def test_from_runs_pages_not_fetched_key_absent_is_not_rechecked(tmp_path: Path) -> None:
+    code, results, md = _bench(
+        tmp_path, str(BENCH_DOCS), "--only", LDR81, "--from-runs", str(SAVED_RUNS)
+    )
+    assert code == 0
+    row = _rows(results)[LDR81]
+    assert row["grounding"] == "checked, VALID"
+    assert row["pages_not_fetched_legacy"] is True
+    assert row["pages_not_fetched_base"] is None
+    assert "fixture pages not fetched: not re-checked (saved runs)" in md

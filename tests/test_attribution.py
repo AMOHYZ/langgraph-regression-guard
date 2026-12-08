@@ -802,3 +802,26 @@ def test_grounding_reports_unstable_pages_and_partially_grounded() -> None:
     [saved] = json.loads(results_json([row]))["benchmarks"]
     assert saved["grounding"] == "partially grounded"
     assert saved["pages_unstable"] == 1
+
+
+def test_grounding_reports_fixture_pages_not_fetched_counts() -> None:
+    row = replace(
+        _result("p", {"b"}, {"b"}),
+        grounding="checked, VALID",
+        pages_not_fetched_base=5,
+        pages_not_fetched_head=0,
+    )
+    md = render_markdown([row], "lgcov bench", "2026-12-08")
+    assert "- `p`: fixture pages not fetched: 5 (base) / 0 (head)" in md
+    [saved] = json.loads(results_json([row]))["benchmarks"]
+    assert (saved["pages_not_fetched_base"], saved["pages_not_fetched_head"]) == (5, 0)
+
+
+def test_grounding_reports_pages_not_fetched_not_rechecked_for_legacy_saves() -> None:
+    row = replace(
+        _result("p", {"b"}, {"b"}),
+        grounding="checked, VALID",
+        pages_not_fetched_legacy=True,
+    )
+    md = render_markdown([row], "lgcov bench", "2026-12-08")
+    assert "- `p`: fixture pages not fetched: not re-checked (saved runs)" in md

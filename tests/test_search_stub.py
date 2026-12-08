@@ -377,3 +377,35 @@ def test_grounding_json_keeps_the_status_0_page_count(tmp_path: Path) -> None:
     saved = read_grounding(path)
     assert saved is not None and (saved.pages_status_0, saved.pages_total) == (1, 3)
     assert saved.pages_unstable == 2
+
+
+def test_grounding_json_round_trips_pages_not_fetched(tmp_path: Path) -> None:
+    path = tmp_path / "grounding.json"
+    write_grounding(
+        path,
+        SearchGrounding(
+            pages_not_fetched_base=("https://example.invalid/a",),
+            pages_not_fetched_head=(),
+            pages_not_fetched_known=True,
+        ),
+    )
+    raw: object = json.loads(path.read_text(encoding="utf-8"))
+    assert isinstance(raw, dict)
+    assert raw["pages_not_fetched"] == {"base": ["https://example.invalid/a"], "head": []}
+    saved = read_grounding(path)
+    assert saved is not None
+    assert saved.pages_not_fetched_known is True
+    assert saved.pages_not_fetched_base == ("https://example.invalid/a",)
+    assert saved.pages_not_fetched_head == ()
+
+
+def test_grounding_json_without_pages_not_fetched_key_is_unknown(tmp_path: Path) -> None:
+    path = tmp_path / "grounding.json"
+    write_grounding(path, SearchGrounding(pages_status_0=1, pages_total=2))
+    raw: object = json.loads(path.read_text(encoding="utf-8"))
+    assert isinstance(raw, dict) and "pages_not_fetched" not in raw
+    saved = read_grounding(path)
+    assert saved is not None
+    assert saved.pages_not_fetched_known is False
+    assert saved.pages_not_fetched_base == ()
+    assert saved.pages_not_fetched_head == ()

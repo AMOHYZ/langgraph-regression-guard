@@ -352,11 +352,20 @@ class SearchGrounding:
     pages_total: int = 0
     pages_unstable: int = 0  # reported only: 2xx pins whose two record fetches disagreed
     errors: tuple[GroundingError, ...] = ()
+    pages_not_fetched_base: tuple[str, ...] = ()  # T295: fixture URLs never requested (base)
+    pages_not_fetched_head: tuple[str, ...] = ()
+    pages_not_fetched_known: bool = False  # False when key absent on --from-runs
+
+
+def _parse_url_list(raw: object) -> tuple[str, ...]:
+    if not isinstance(raw, list):
+        return ()
+    return tuple(str(url) for url in raw if isinstance(url, str))
 
 
 def write_grounding(path: Path, grounding: SearchGrounding) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    body = {
+    body: dict[str, object] = {
         "misses": list(grounding.misses),
         "live_constructions": grounding.live_constructions,
         "recorded_empty": grounding.recorded_empty,
@@ -368,6 +377,11 @@ def write_grounding(path: Path, grounding: SearchGrounding) -> None:
         "pages_total": grounding.pages_total,
         "pages_unstable": grounding.pages_unstable,
     }
+    if grounding.pages_not_fetched_known:
+        body["pages_not_fetched"] = {
+            "base": list(grounding.pages_not_fetched_base),
+            "head": list(grounding.pages_not_fetched_head),
+        }
     if grounding.errors:
         body["errors"] = [asdict(error) for error in grounding.errors]
     partial = path.with_name(f"{path.name}.partial")
@@ -399,6 +413,13 @@ def read_grounding(path: Path) -> SearchGrounding | None:
     unstable = (
         unstable_raw if isinstance(unstable_raw, int) and not isinstance(unstable_raw, bool) else 0
     )
+    not_fetched_known = "pages_not_fetched" in raw
+    not_fetched_raw = raw.get("pages_not_fetched")
+    not_base: tuple[str, ...] = ()
+    not_head: tuple[str, ...] = ()
+    if isinstance(not_fetched_raw, dict):
+        not_base = _parse_url_list(not_fetched_raw.get("base"))
+        not_head = _parse_url_list(not_fetched_raw.get("head"))
     return SearchGrounding(
         _unique(misses),
         live,
@@ -411,6 +432,9 @@ def read_grounding(path: Path) -> SearchGrounding | None:
         pinned,
         unstable,
         parse_errors(raw.get("errors", [])),
+        not_base,
+        not_head,
+        not_fetched_known,
     )
 
 
