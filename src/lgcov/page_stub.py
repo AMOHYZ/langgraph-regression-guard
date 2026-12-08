@@ -21,6 +21,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Never
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from markdownify import markdownify
 
@@ -74,6 +75,41 @@ def page_cache_dir() -> Path:
 
 def cache_key(url: str) -> str:
     return hashlib.sha256(url.encode("utf-8")).hexdigest()
+
+
+def page_url_key(url: str) -> str:
+    """G6 fixture lookup key: lower scheme/host, sorted query, no trailing slash."""
+    parts = urlsplit(url.strip())
+    path = parts.path
+    if len(path) > 1 and path.endswith("/"):
+        path = path[:-1]
+    query = urlencode(sorted(parse_qsl(parts.query, keep_blank_values=True)))
+    return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), path, query, ""))
+
+
+def fixture_get(fixture: Mapping[str, PageFetch], url: str) -> PageFetch | None:
+    """Look up a pin with the same key G6 uses (see `page_url_key`)."""
+    key = page_url_key(url)
+    for pinned, fetch in fixture.items():
+        if page_url_key(pinned) == key:
+            return fetch
+    return None
+
+
+def pages_not_fetched_lists(
+    fixture: Mapping[str, PageFetch],
+    base: Mapping[str, PageFetch],
+    head: Mapping[str, PageFetch],
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Fixture URLs never requested this run, per side (fixture-form URLs, sorted).
+
+    A ledger entry still counts when status is 0 or 403. Comparison uses `page_url_key`.
+    """
+    base_keys = {page_url_key(url) for url in base}
+    head_keys = {page_url_key(url) for url in head}
+    not_base = tuple(sorted(url for url in fixture if page_url_key(url) not in base_keys))
+    not_head = tuple(sorted(url for url in fixture if page_url_key(url) not in head_keys))
+    return not_base, not_head
 
 
 def cache_paths(url: str, cache: Path | None = None) -> tuple[Path, Path]:
@@ -270,7 +306,7 @@ def invalid_page_reasons(
         if left.status != right.status:
             add(f"G6: page status drifted `{url}`: {left.status} vs {right.status}")
             continue
-        recorded = None if fixture is None else fixture.get(url)
+        recorded = None if fixture is None else fixture_get(fixture, url)
         if recorded is not None and _status_only_pin(recorded):
             continue
         if not _status_only(left.status) and left.sha256 != right.sha256:
@@ -278,7 +314,7 @@ def invalid_page_reasons(
     if fixture is not None and not recording:
         observed = [(u, f) for _, fs in sides for u, f in fs.items() if f.status != CHANGED]
         for url, fetch in observed:
-            recorded = fixture.get(url)
+            recorded = fixture_get(fixture, url)
             if recorded is None:
                 add(f"G6: page URL not in the fixture: `{url}`")
                 continue
@@ -433,7 +469,7 @@ def _report_page_errors() -> Iterator[None]:
 
 def _replay_get(url: str) -> object:
     with _report_page_errors():
-        pin = load_page_fixture().get(url)
+        pin = fixture_get(load_page_fixture(), url)
         if pin is None:
             observe_fetch(url, PageFetch(0))
             raise PageStubClosed(f"INVALID: page URL not in the fixture: {url!r}")

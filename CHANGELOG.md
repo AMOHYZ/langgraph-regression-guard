@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **T295 fixture pages not fetched.** Pinned keep-runs report which fixture `by_url` pages this run never requested (`grounding.json` `pages_not_fetched` with fixture-form URLs; markdown `fixture pages not fetched: N (base) / M (head)`). Informational only — not INVALID. Status 0 / 403 still count as requested. Record mode omits the line. `--from-runs` with a missing key prints `not re-checked (saved runs)` and does not recompute.
 - Pinned benchmarks persist search failures as G2 and page failures as PAGE_ERROR, even when the agent catches them. A follow-on G1 remains visible after the page error, and saved runs retain the same grounding verdict.
 
 - **T292 G6 page body cache (Rung 1e).** Record mode stores raw `response.text` under `.lgcov/page-cache/local-deep-researcher-81/` (or `LGCOV_PAGE_CACHE_DIR`) as `sha256(url).html` plus a `.meta.json` sidecar (status, content-type/encoding, exception type for status 0). The committed fixture stays hashes-only — bodies are never committed. Replay with the page stub on serves from the cache (**zero** live page GETs); G6 still hashes `markdownify(served_text)`. Status 0 re-raises the recorded exception type. Missing cache for a hashed pin or an unknown URL is INVALID. Others re-record locally to refresh the cache.

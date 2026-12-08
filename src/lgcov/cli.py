@@ -231,6 +231,7 @@ from lgcov.page_stub import (
     default_page_fixture,
     load_page_fixture,
     page_record_enabled,
+    pages_not_fetched_lists,
     read_page_ledger,
     status_0_counts,
     unstable_page_counts,
@@ -3949,6 +3950,7 @@ def _with_grounding(
     note: str = "",
     error: str = "",
     recording: bool | None = None,
+    pages_not_fetched_legacy: bool = False,
 ) -> Result:
     if not should_pin(b.name):
         base = row or _error_row(b, error, seconds)
@@ -3987,6 +3989,14 @@ def _with_grounding(
     label = note
     if should_pin(b.name) and not reasons and grounding.pages_unstable and not note:
         label = "partially grounded"
+    not_base: int | None = None
+    not_head: int | None = None
+    legacy = False
+    if pages_not_fetched_legacy:
+        legacy = True
+    elif grounding.pages_not_fetched_known:
+        not_base = len(grounding.pages_not_fetched_base)
+        not_head = len(grounding.pages_not_fetched_head)
     return replace(
         base,
         invalid=reasons,
@@ -4008,6 +4018,9 @@ def _with_grounding(
         pages_status_0=grounding.pages_status_0,
         pages_total=grounding.pages_total,
         pages_unstable=grounding.pages_unstable,
+        pages_not_fetched_base=not_base,
+        pages_not_fetched_head=not_head,
+        pages_not_fetched_legacy=legacy,
     )
 
 
@@ -4164,6 +4177,19 @@ def _bench_one(
             pages_base = read_page_ledger(here / "page-hashes-base.jsonl")
             pages_head = read_page_ledger(here / "page-hashes-head.jsonl")
             pages = {**pages_base, **pages_head}
+            not_base: tuple[str, ...] = ()
+            not_head: tuple[str, ...] = ()
+            not_known = False
+            # Record mode rewrites the fixture; "not fetched" counts are meaningless then.
+            if should_pin(b.name) and not page_record_enabled():
+                try:
+                    not_base, not_head = pages_not_fetched_lists(
+                        load_page_fixture(), pages_base, pages_head
+                    )
+                    not_known = True
+                except (OSError, ValueError):
+                    if not any(e.code == "PAGE_ERROR" for e in errors):
+                        raise
             grounding = SearchGrounding(
                 read_misses(here / "search-misses.jsonl"),
                 read_live(here / "search-live.jsonl"),
@@ -4174,6 +4200,9 @@ def _bench_one(
                 tuple(pages_head.items()),
                 *page_counts,
                 errors=errors,
+                pages_not_fetched_base=not_base,
+                pages_not_fetched_head=not_head,
+                pages_not_fetched_known=not_known,
             )
             if keep is not None and should_pin(b.name):
                 write_grounding(here / "grounding.json", grounding)
@@ -4263,8 +4292,20 @@ def _bench_saved(b: Benchmark, folder: Path) -> Result:
         saved.pages_status_0 or zero,
         saved.pages_total or pinned,
         saved.pages_unstable or unstable,
+        saved.errors,
+        saved.pages_not_fetched_base,
+        saved.pages_not_fetched_head,
+        saved.pages_not_fetched_known,
     )
-    checked = _with_grounding(b, row, grounding, perf_counter() - start, recording=False)
+    legacy_not_fetched = should_pin(b.name) and not saved.pages_not_fetched_known
+    checked = _with_grounding(
+        b,
+        row,
+        grounding,
+        perf_counter() - start,
+        recording=False,
+        pages_not_fetched_legacy=legacy_not_fetched,
+    )
     observed_pages = saved.page_hashes or saved.page_hashes_base or saved.page_hashes_head
     if observed_pages and should_pin(b.name) and not checked.invalid:
         return replace(checked, grounding="checked, VALID")

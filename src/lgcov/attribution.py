@@ -580,6 +580,9 @@ class Result:
     pages_status_0: int = 0  # T291: pinned pages recorded as status 0 (reported only)
     pages_total: int = 0
     pages_unstable: int = 0  # T292: 2xx pins whose two record fetches disagreed
+    pages_not_fetched_base: int | None = None  # T295: None = omit line; int when known
+    pages_not_fetched_head: int | None = None
+    pages_not_fetched_legacy: bool = False  # --from-runs grounding.json without the key
     miss_rate: MissRate | None = None
 
     @property
@@ -688,6 +691,13 @@ def render_markdown(results: Sequence[Result], command: str, date: str, source: 
             counts.append(f"pinned pages with status 0: {r.pages_status_0} of {r.pages_total}")
         if counts:
             g_lines.append(f"- `{r.name}`: {'; '.join(counts)}")
+        if r.pages_not_fetched_legacy:
+            g_lines.append(f"- `{r.name}`: fixture pages not fetched: not re-checked (saved runs)")
+        elif r.pages_not_fetched_base is not None and r.pages_not_fetched_head is not None:
+            g_lines.append(
+                f"- `{r.name}`: fixture pages not fetched: "
+                f"{r.pages_not_fetched_base} (base) / {r.pages_not_fetched_head} (head)"
+            )
     if g_lines:
         lines += ["", "## Grounding", "", *g_lines]
     lines += [
@@ -815,6 +825,9 @@ def results_json(results: Sequence[Result]) -> str:
                 "pages_status_0": r.pages_status_0,
                 "pages_total": r.pages_total,
                 "pages_unstable": r.pages_unstable,
+                "pages_not_fetched_base": r.pages_not_fetched_base,
+                "pages_not_fetched_head": r.pages_not_fetched_head,
+                "pages_not_fetched_legacy": r.pages_not_fetched_legacy,
                 **(
                     {
                         "miss_rate": {

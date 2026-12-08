@@ -22,6 +22,8 @@ from lgcov.page_stub import (
     load_page_fixture,
     observe_response,
     page_record_enabled,
+    page_url_key,
+    pages_not_fetched_lists,
     read_page_ledger,
     status_0_counts,
     unstable_page_counts,
@@ -798,3 +800,36 @@ def test_replay_with_network_blocked_stays_valid(
         base=observed, head=observed, fixture={PAGE: PageFetch(200, pin_sha)}, recording=False
     )
     assert reasons == ()
+
+
+def test_pages_not_fetched_is_fixture_minus_ledger_per_side() -> None:
+    a, b, c = (
+        "https://example.invalid/a",
+        "https://example.invalid/b",
+        "https://example.invalid/c",
+    )
+    fixture = {
+        a: PageFetch(200, _sha(b"a")),
+        b: PageFetch(403),
+        c: PageFetch(0),
+    }
+    base = {a: PageFetch(200, _sha(b"a")), c: PageFetch(0)}  # status 0 still counts as requested
+    head = {a: PageFetch(200, _sha(b"a")), b: PageFetch(403), c: PageFetch(CHANGED)}
+    not_base, not_head = pages_not_fetched_lists(fixture, base, head)
+    assert not_base == (b,)
+    assert not_head == ()
+
+
+def test_pages_not_fetched_all_fetched_is_empty() -> None:
+    fixture = {PAGE: PageFetch(200, _sha(b"x"))}
+    observed = {PAGE: PageFetch(200, _sha(b"x"))}
+    assert pages_not_fetched_lists(fixture, observed, observed) == ((), ())
+
+
+def test_pages_not_fetched_url_form_matches_g6_key() -> None:
+    fixture_url = "https://Example.INVALID/path?b=2&a=1"
+    fetched = "HTTPS://example.invalid/path/?a=1&b=2"
+    assert page_url_key(fixture_url) == page_url_key(fetched)
+    fixture = {fixture_url: PageFetch(200, _sha(b"body"))}
+    ledger = {fetched: PageFetch(200, _sha(b"body"))}
+    assert pages_not_fetched_lists(fixture, ledger, ledger) == ((), ())
