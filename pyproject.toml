@@ -59,6 +59,7 @@ pythonpath = ["src", "."]
 testpaths = ["tests"]
 markers = [
     "slow: runs real per-side processes; CI runs these, `-m \"not slow\"` skips them locally",
+    "t300: message-id upgrade replay; also run under langgraph 1.2.25 + langchain-core 1.9.0",
 ]
 
 [dependency-groups]

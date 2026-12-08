@@ -13,10 +13,15 @@ import re
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, is_dataclass, replace
 
-from langchain_core.messages import BaseMessage
+from langchain_core.messages import BaseMessage, messages_from_dict
 
 from lgcov.fingerprint import _secret
 from lgcov.messages import fields, key_fields
+
+# T300: encode writes `{"langchain_message": {"type", "data"}}`. Load usually decodes that to a
+# BaseMessage; when a dict still has this shape (hand-edited JSON, a judge payload), read it as
+# the message so `key_view` drops `data.id` the same way `fields` / `key_fields` do.
+_SAVED = "langchain_message"
 
 _UUID = re.compile(r"\b[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}\b")
 # Date plus time (a bare date is usually meaningful, so it is kept).
@@ -85,6 +90,14 @@ def _ignored(path: tuple[str, ...], patterns: tuple[tuple[str, ...], ...]) -> bo
     )
 
 
+def _encoded_message(value: dict[object, object]) -> BaseMessage | None:
+    """The BaseMessage inside encode's one-key wrapper, or None when it isn't that shape."""
+    saved = value.get(_SAVED) if len(value) == 1 else None
+    if isinstance(saved, dict) and saved.keys() == {"type", "data"}:
+        return messages_from_dict([saved])[0]
+    return None
+
+
 def _norm(
     value: object,
     path: tuple[str, ...],
@@ -96,6 +109,10 @@ def _norm(
     if path and _ignored(path, patterns):
         counts[0] += 1
         return "<ignored>"
+    if isinstance(value, dict):
+        encoded = _encoded_message(value)
+        if encoded is not None:
+            value = encoded
     in_message = isinstance(value, BaseMessage)
     if isinstance(value, BaseMessage):
         value = mask.read(value)
