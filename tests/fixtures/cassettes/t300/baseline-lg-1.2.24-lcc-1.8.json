@@ -1,0 +1,210 @@
+{
+  "inputs": {
+    "messages": [
+      {
+        "content": "hi",
+        "role": "user"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "code": "086911504c751586",
+      "input": {
+        "messages": [
+          {
+            "langchain_message": {
+              "data": {
+                "additional_kwargs": {},
+                "content": "hi",
+                "id": "28fd982a-d893-4b38-91be-3ac18f43d815",
+                "name": null,
+                "response_metadata": {},
+                "type": "human"
+              },
+              "type": "human"
+            }
+          }
+        ]
+      },
+      "node": "model",
+      "output": {
+        "messages": [
+          {
+            "langchain_message": {
+              "data": {
+                "additional_kwargs": {},
+                "content": "thinking",
+                "id": "673103bf-c367-4c33-91fc-a5d9fda63c09",
+                "invalid_tool_calls": [],
+                "name": null,
+                "response_metadata": {},
+                "tool_calls": [
+                  {
+                    "args": {
+                      "q": "x"
+                    },
+                    "id": "call_t300_fixed",
+                    "name": "search",
+                    "type": "tool_call"
+                  }
+                ],
+                "type": "ai",
+                "usage_metadata": null
+              },
+              "type": "ai"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "code": "91fa047facaae792",
+      "input": {
+        "messages": [
+          {
+            "langchain_message": {
+              "data": {
+                "additional_kwargs": {},
+                "content": "hi",
+                "id": "28fd982a-d893-4b38-91be-3ac18f43d815",
+                "name": null,
+                "response_metadata": {},
+                "type": "human"
+              },
+              "type": "human"
+            }
+          },
+          {
+            "langchain_message": {
+              "data": {
+                "additional_kwargs": {},
+                "content": "thinking",
+                "id": "673103bf-c367-4c33-91fc-a5d9fda63c09",
+                "invalid_tool_calls": [],
+                "name": null,
+                "response_metadata": {},
+                "tool_calls": [
+                  {
+                    "args": {
+                      "q": "x"
+                    },
+                    "id": "call_t300_fixed",
+                    "name": "search",
+                    "type": "tool_call"
+                  }
+                ],
+                "type": "ai",
+                "usage_metadata": null
+              },
+              "type": "ai"
+            }
+          }
+        ]
+      },
+      "node": "tools",
+      "output": {
+        "messages": [
+          {
+            "langchain_message": {
+              "data": {
+                "additional_kwargs": {},
+                "artifact": null,
+                "content": "found",
+                "id": "02aa66ea-b167-4a6a-8eee-8b183298125c",
+                "name": "search",
+                "response_metadata": {},
+                "status": "success",
+                "tool_call_id": "call_t300_fixed",
+                "type": "tool"
+              },
+              "type": "tool"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "code": "59ee7766e496c22c",
+      "input": {
+        "messages": [
+          {
+            "langchain_message": {
+              "data": {
+                "additional_kwargs": {},
+                "content": "hi",
+                "id": "28fd982a-d893-4b38-91be-3ac18f43d815",
+                "name": null,
+                "response_metadata": {},
+                "type": "human"
+              },
+              "type": "human"
+            }
+          },
+          {
+            "langchain_message": {
+              "data": {
+                "additional_kwargs": {},
+                "content": "thinking",
+                "id": "673103bf-c367-4c33-91fc-a5d9fda63c09",
+                "invalid_tool_calls": [],
+                "name": null,
+                "response_metadata": {},
+                "tool_calls": [
+                  {
+                    "args": {
+                      "q": "x"
+                    },
+                    "id": "call_t300_fixed",
+                    "name": "search",
+                    "type": "tool_call"
+                  }
+                ],
+                "type": "ai",
+                "usage_metadata": null
+              },
+              "type": "ai"
+            }
+          },
+          {
+            "langchain_message": {
+              "data": {
+                "additional_kwargs": {},
+                "artifact": null,
+                "content": "found",
+                "id": "02aa66ea-b167-4a6a-8eee-8b183298125c",
+                "name": "search",
+                "response_metadata": {},
+                "status": "success",
+                "tool_call_id": "call_t300_fixed",
+                "type": "tool"
+              },
+              "type": "tool"
+            }
+          }
+        ]
+      },
+      "node": "answer",
+      "output": {
+        "messages": [
+          {
+            "langchain_message": {
+              "data": {
+                "additional_kwargs": {},
+                "content": "final: found",
+                "id": "c3574131-b344-4c59-9826-54eb817b7af5",
+                "invalid_tool_calls": [],
+                "name": null,
+                "response_metadata": {},
+                "tool_calls": [],
+                "type": "ai",
+                "usage_metadata": null
+              },
+              "type": "ai"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

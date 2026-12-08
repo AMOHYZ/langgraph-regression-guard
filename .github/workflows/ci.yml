@@ -75,3 +75,25 @@ jobs:
 
       - name: Graph lint (T104; the demo stays clean)
         run: uv run lgcov lint examples/demo_agent --strict
+
+  # T300: locked cassette (1.2.24 / 1.8.x) must replay with zero drift and full serve under
+  # langgraph 1.2.25 + langchain-core 1.9.0 without bumping uv.lock (lock bump is a follow-up).
+  t300-message-ids:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Install Python + deps
+        run: |
+          uv python install
+          uv sync --locked --all-extras --dev
+
+      - name: Pytest T300 on langgraph 1.2.25 / langchain-core 1.9.0
+        run: >
+          uv run --with langgraph==1.2.25 --with langchain-core==1.9.0
+          pytest -m t300 -q
