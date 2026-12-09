@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Floating tag `@v0`.** Now points at **0.7.0** (was 0.6.0). Consumers on `uses: AMOHYZ/langgraph-regression-guard@v0` move from 0.6.0 → 0.7.0.
 - **Lock bump.** `uv.lock` resolves langgraph **1.2.25** and langchain-core **1.9.0**
   (was 1.2.16 / 1.6.13). `pyproject.toml` lower bounds unchanged. Demo #7 serve counts
   unchanged (2 live / 3 served; `--live` 5 / 0).
