@@ -6,11 +6,14 @@ it — from cassette replay. That node-cause claim is unvalidated beyond a
 [pilot](benchmark.md#real-prs) on one real PR (6 labelled roots) and a
 [base-against-base run](benchmark.md#aa-noise-floor) that gave the same root; synthetic scores
 are in [benchmark.md](benchmark.md). Each KPI still gets a paired test, and a judge can block
-only once it has earned that against human labels — table stakes several small tools already
-ship. The gate can weigh head against base's recorded `samples` when the baseline was recorded
-with `--samples K` (T229); without them a model node is still inconclusive. First report in
-2 minutes (L1 only, measured 27 Oct 2026). Other tools as of 31 Oct 2026; Kitaru and LangSmith
-as of 5 Nov; the tools added on 11 Nov and on 13 Nov as of those days.
+only once it has earned that against human labels — a standard technique; ours is per node and
+per KPI, with the override loop in the repo. The gate can weigh head against base's recorded
+`samples` when the baseline was recorded with `--samples K` (T229); without them a model node
+is still inconclusive. First report in 2 minutes (L1 only, measured 27 Oct 2026). Other tools
+as of 31 Oct 2026; Kitaru and LangSmith as of 5 Nov; the tools added on 11 Nov and on 13 Nov
+as of those days; Holdout as of its README read 9 Dec 2026 (repo created 28 Nov). lgcov's
+place is the OSS node-level check that LangSmith Engine– and Braintrust Loop–authored PRs
+must pass.
 
 ## What's still open
 
@@ -20,9 +23,11 @@ replay and (4) the judge's TPR and TNR inside the gate. [evalgate-ci](#related-t
 (1), a paired test against a baseline with exit 0 or 1, and (4) in one Action;
 [statgate](#related-tools) ships (1) and (2). (2) and (4) are table stakes, not
 differentiators: agentgate, agentstats, evalproof, statgate and assay-evals each ship a verdict
-that can say it cannot decide, and evalgate-ci, evalproof, agentstats, assay-evals and holdline
-check the judge against human labels. No tool found ships (3), so the claim rests
-entirely on (3), which is unvalidated (see (a) below).
+that can say it cannot decide, and evalgate-ci, evalproof, agentstats, assay-evals, holdline
+and [Holdout](#related-tools) check the judge against human labels. No tool found ships (3),
+so the claim rests entirely on (3), which is unvalidated (see (a) below). Lead with root vs
+propagated ((a)) and the in-repo override loop ((e)); calibrated judges ((c)) are a standard
+technique — ours is per node and per KPI.
 
 What could close it: teams already assemble (1), (2) and (4) from public recipes, such as
 OpenRouter's tutorial on gating pull requests on evals (1 Oct 2026), and nothing durable
@@ -78,22 +83,6 @@ root (recall 1.00 against 0.85, precision 0.35 against 0.45). With router and fa
 counted, lgcov's recall is 0.90 against the diff's 1.00. Per node its root precision is 0.57,
 the same as by case.
 
-**(c) Judges that earn the right to block.** A KPI's judge may block a PR only once the
-lower bounds of the 95% intervals of its TPR and TNR against human labels both clear
-0.80. Below that it flags or advises: the PR comment shows its band, and `lgcov calibrate`
-prints how many labels it needs to pin κ within ±0.10.
-*Status: built (T063, [PR #32](https://github.com/AMOHYZ/langgraph-regression-guard/pull/32)):
-`lgcov calibrate` gives TPR and TNR with Wilson intervals, and a judge's band follows their
-lower bounds.* Table stakes, not a differentiator: graphtrace reports Cohen's kappa per
-criterion and judgegate gives kappa with confidence intervals, evalgate-ci reports TPR and
-TNR and blocks a run when the judge's kappa drops, and llm-evalgate corrects pass rates
-with the judge's sensitivity and specificity. Reenact sets a criterion blocking or advisory
-from its raw agreement with human labels. Of the tools added on 13 Nov, evalproof reports a
-confusion matrix, TPR, FPR and kappa on a gold set and corrects the pass rate, agentstats
-exits 1 on a broken judge, assay-evals calibrates on a golden set, and holdline has
-`calibrate --strict` against human labels. In the tools read up to 11 Nov, none found gates on
-interval bounds of TPR and TNR; the 13 Nov sources don't say either way for the newer four.
-
 **(e) Calibration that lives in the repo.** A reviewer's override is a label versioned in
 git, and the next PR re-estimates the judge's κ, TPR and TNR from those labels and moves
 the judge between advising and blocking. No hosted service.
@@ -105,7 +94,29 @@ one piece (override a verdict, save the label and a regression case, move the ba
 through git) was not found as a whole in the tools read on 13 Nov 2026. Pieces of it were:
 assay-evals keeps its golden labels in the repo (`golden.jsonl`), as graphtrace, holdline and
 evalgate-ci keep label or anchor files, but none of those overrides a PR's verdict.
-LangSmith, Braintrust, Confident AI and LangWatch were not checked.
+LangSmith, Braintrust, Confident AI and LangWatch were not checked. Holdout (read 9 Dec)
+calibrates judges and gates on Inspect AI; it does not claim this in-repo override loop.
+
+**(c) Judges that earn the right to block — standard technique; ours is per node and per KPI.**
+A KPI's judge may block a PR only once the lower bounds of the 95% intervals of its TPR and
+TNR against human labels both clear 0.80. Below that it flags or advises: the PR comment shows
+its band, and `lgcov calibrate` prints how many labels it needs to pin κ within ±0.10.
+*Status: built (T063, [PR #32](https://github.com/AMOHYZ/langgraph-regression-guard/pull/32)):
+`lgcov calibrate` gives TPR and TNR with Wilson intervals, and a judge's band follows their
+lower bounds.* Standard technique, not a differentiator: graphtrace reports Cohen's kappa per
+criterion and judgegate gives kappa with confidence intervals, evalgate-ci reports TPR and
+TNR and blocks a run when the judge's kappa drops, and llm-evalgate corrects pass rates
+with the judge's sensitivity and specificity. Reenact sets a criterion blocking or advisory
+from its raw agreement with human labels. Of the tools added on 13 Nov, evalproof reports a
+confusion matrix, TPR, FPR and kappa on a gold set and corrects the pass rate, agentstats
+exits 1 on a broken judge, assay-evals calibrates on a golden set, and holdline has
+`calibrate --strict` against human labels. [Holdout](https://github.com/bhaskarjha-dev/Holdout)
+(README, created 28 Nov 2026) ships calibrated-or-silent judges: it refuses to score or gate
+on a judged metric unless Cohen's κ ≥ 0.70 and a 95% cluster-bootstrap lower bound ≥ 0.60,
+alongside TPR, TNR and bias probes, with a paired CI gate on Inspect AI. What remains ours is
+that labels are per KPI and per node and kept in the repo, so overrides under (e) move the
+band. In the tools read up to 11 Nov, none found gates on interval bounds of TPR and TNR; the
+13 Nov sources don't say either way for the newer four.
 
 **(f) A PR can't grade itself.** On a pull request the gate's policy (`lgcov.yaml`, the
 taxonomy, the bands and saved cases) is read from the base commit, never from the PR. Each
@@ -168,15 +179,18 @@ cite the function or test that proves them.
 | Where the change comes from | User writes `--intervention change.json` (which step's prompt or model, and the new value). [Try it](https://github.com/surajjunni/replaygate/blob/edd74ef8/README.md#try-it) | Recorded node fingerprints vs the loaded graph (`cassette.py:changed_nodes`, `fingerprint.py:fingerprint`). No `change.json` input. |
 | Graph shape | "Agents whose steps run in a simple one-way order (no loops)… Loops and hidden-state agents are turned away." [What it supports](https://github.com/surajjunni/replaygate/blob/edd74ef8/README.md#what-it-supports) | Command loops are recorded and served, not turned away (`tests/test_cassette_command.py::test_a_loop_of_command_nodes_holding_messages_is_served`). |
 | Dependencies | User declares `deps=[...]`. A missing edge can reuse a stale result. LangGraph recordings with missed links are marked "unverified" and will not give a confident PASS (NOT SURE) unless `--accept-unverified-deps`. [Record your runs](https://github.com/surajjunni/replaygate/blob/edd74ef8/README.md#record-your-runs) | No declared-deps API (`src/` has no `deps=`). Serve when fingerprint and masked input match (`cassette.py:replay`). |
-| Miss rate on a synthetic test | Hidden-edge frequency 10% → false-negative rate 0.10, 50% → 0.50. "The headline benchmark is synthetic." [`docs/substack_launch.md`](https://github.com/surajjunni/replaygate/blob/edd74ef8/docs/substack_launch.md). README itself only says it measures misses via `replaygate benchmark` (no numbers). [It tells you when it might be wrong](https://github.com/surajjunni/replaygate/blob/edd74ef8/README.md#it-tells-you-when-it-might-be-wrong) | not shown |
+| Miss rate on a synthetic test | Hidden-edge frequency 10% → false-negative rate 0.10, 50% → 0.50. "The headline benchmark is synthetic." [`docs/substack_launch.md`](https://github.com/surajjunni/replaygate/blob/edd74ef8/docs/substack_launch.md). README itself only says it measures misses via `replaygate benchmark` (no numbers). [It tells you when it might be wrong](https://github.com/surajjunni/replaygate/blob/edd74ef8/README.md#it-tells-you-when-it-might-be-wrong) | Real-PR served-node miss rate ([benchmark-speed.md](benchmark-speed.md#served-node-miss-rate-t284)): Demo #7 — 0/3 comparable, Wilson [0.000, 0.561]; LDR-81 #81 — 0/2, [0.000, 0.658]. **demo #7 + LDR-81 #81 only**; not ReplayGate's synthetic hidden-edge curve. |
 | Output per node | One verdict and impact for the declared change (`change: responder` in the sample report). No root vs propagated label found in the README. [Try it](https://github.com/surajjunni/replaygate/blob/edd74ef8/README.md#try-it) | Root vs propagated per node (`attribution.py:classify`; PR table `cli.py:_replay_markdown`). |
 | Shared state / parallel siblings | unknown | changed sibling = root, merge sink = propagated; no unsupported returned (shown on a 2-sibling fixture with a fake LLM; `tests/test_parallel_siblings.py::test_changed_sibling_is_root_and_merged_key_reader_is_propagated`) |
 
-Where ReplayGate is ahead: it publishes its own false-negative rate against hidden-edge
-frequency on a synthetic test; lgcov has no comparable miss-rate table in code. Its input
-is a declared prompt or model `change.json`, so a prompt swap can be gated without a
-node-function fingerprint. The sample report includes a 95% CI vs a margin and exit 0 / 1 /
-2 on that declared change. It is explicit that loops are turned away.
+Where ReplayGate is ahead: it publishes a false-negative rate against hidden-edge frequency
+on a synthetic test (0.10 at 10% hidden edges). lgcov now publishes a **real-PR** served-node
+miss table in [benchmark-speed.md](benchmark-speed.md#served-node-miss-rate-t284) — Demo #7
+0/3 comparable (Wilson [0.000, 0.561]) and LDR-81 #81 0/2 ([0.000, 0.658]), **demo #7 +
+LDR-81 #81 only** — not a synthetic FN-vs-hidden-edge curve. Its input is a declared prompt
+or model `change.json`, so a prompt swap can be gated without a node-function fingerprint.
+The sample report includes a 95% CI vs a margin and exit 0 / 1 / 2 on that declared change.
+It is explicit that loops are turned away.
 
 **ReplayGate 0.1.1 refuses the standard ReAct loop.** [react-agent @ `1aed783`](https://github.com/langchain-ai/react-agent/blob/1aed783f714f37ede61c78101438775e2203a191/src/react_agent/graph.py#L99-L116) has `call_model → tools → call_model` and exited 2 at ingest. The [README](https://github.com/surajjunni/replaygate#what-it-supports) calls for “a simple one-way order (no loops)”.
 
@@ -237,6 +251,12 @@ node-function fingerprint. The sample report includes a 95% CI vs a margin and e
   posts a sticky PR comment, reads a Wilson lower bound on the pass rate, compares with a
   baseline by McNemar's test, and checks the judge's kappa, TPR and TNR against human
   anchors. Exit 0 or 1. One of several unrelated projects named EvalGate.
+- [Holdout](https://github.com/bhaskarjha-dev/Holdout) (created 28 Nov 2026; README read
+  9 Dec 2026): "Evaluation harness, calibrated LLM judges, and paired statistical CI gate
+  built on Inspect AI." Calibrated-or-silent judges refuse to score or gate unless Cohen's
+  κ ≥ 0.70 and a 95% cluster-bootstrap lower bound ≥ 0.60, alongside TPR, TNR and bias
+  probes; paired one-sided 5% CI gate with exit 0 / 1 / 2. No LangGraph node root/propagated
+  claim in that README.
 
 Added on 13 Nov 2026, from a research memo's reads of that day (not re-read here, not run):
 
@@ -336,9 +356,15 @@ On 31 Oct 2026, from each tool's README and, where named, its source:
   `cassette.py` (`changed_nodes`, `replay`), `attribution.py:classify`, `cli.py:_replay_markdown`,
   `tests/test_cassette_command.py::test_a_loop_of_command_nodes_holding_messages_is_served`,
   `tests/test_parallel_siblings.py::test_changed_sibling_is_root_and_merged_key_reader_is_propagated`.
-  T121 synthetic numbers in [benchmark.md](benchmark.md) score root precision/recall of named
-  nodes, not a false-negative rate of serving a node when a dependency edge is missing, so the
-  miss-rate cell stays not shown.
+- Dec 2026 (T284 / [PR #297](https://github.com/AMOHYZ/langgraph-regression-guard/pull/297)):
+  served-node miss-rate rows for Demo #7 (0/3 comparable, Wilson [0.000, 0.561]) and
+  LDR-81 #81 (0/2, [0.000, 0.658]) from [benchmark-speed.md](benchmark-speed.md#served-node-miss-rate-t284)
+  and `lgcov bench --miss-rate` / `miss_rate.py` — **demo #7 + LDR-81 #81 only**; not
+  ReplayGate's synthetic hidden-edge FN curve. T121 synthetic numbers in
+  [benchmark.md](benchmark.md) still score root precision/recall of named nodes.
+- 9 Dec 2026: Holdout README at https://github.com/bhaskarjha-dev/Holdout (created 28 Nov);
+  facts cited above only. Weekly landscape / competitive canvases of 4 Dec 2026 pointed to
+  the same README quotes for calibrated-or-silent judges and Inspect AI.
 - lgcov's synthetic and #163 numbers: [benchmark.md](benchmark.md) at this commit.
 - Not compared live: Reenact records LangChain chat-model and tool calls through
   callbacks, and the demo agent's fake LLM is plain Python, so Reenact would record
