@@ -5,6 +5,9 @@
 - **Lock bump.** `uv.lock` resolves langgraph **1.2.25** and langchain-core **1.9.0**
   (was 1.2.16 / 1.6.13). `pyproject.toml` lower bounds unchanged. Demo #7 serve counts
   unchanged (2 live / 3 served; `--live` 5 / 0).
+- **T308 product brief.** `docs/briefs/lgcov-product-brief-2026-12.md` — Dec 2026 facts
+  from README / CHANGELOG / benchmark docs on main (0.7.0 PyPI, schema 2, T229, T284,
+  ReplayGate row, G1–G6, real-PR n=1); unverified items marked.
 - **T301 why-us.** Credit Holdout in Related tools; lead with root vs propagated and the
   in-repo override loop; demote calibrated judges to standard technique (per node / per KPI);
   fill the ReplayGate miss-rate cell from `benchmark-speed.md` (demo #7 + LDR-81 #81 only).
