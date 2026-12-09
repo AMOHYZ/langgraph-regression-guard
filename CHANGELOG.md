@@ -2,11 +2,14 @@
 
 ## Unreleased
 
+- **Lock bump.** `uv.lock` resolves langgraph **1.2.25** and langchain-core **1.9.0**
+  (was 1.2.16 / 1.6.13). `pyproject.toml` lower bounds unchanged. Demo #7 serve counts
+  unchanged (2 live / 3 served; `--live` 5 / 0).
 - **T300 message id upgrade.** A cassette recorded on langgraph 1.2.24 / langchain-core 1.8.x
   replays under 1.2.25 / 1.9.0 with zero drift and every node still served: default
   `BaseMessage.id` / encode-form `data.id` are ignored by compare and by `key_view`. A real
-  content change still drifts and is labelled root. Lock stays on 1.2.16 / 1.6.13; CI job
-  `t300-message-ids` runs `pytest -m t300` with `--with` the newer pair.
+  content change still drifts and is labelled root. CI job `t300-message-ids` still runs
+  `pytest -m t300` with `--with` the same pair as a guard.
 - **T295 fixture pages not fetched.** Pinned keep-runs report which fixture `by_url` pages this run never requested (`grounding.json` `pages_not_fetched` with fixture-form URLs; markdown `fixture pages not fetched: N (base) / M (head)`). Informational only — not INVALID. Status 0 / 403 still count as requested. Record mode omits the line. `--from-runs` with a missing key prints `not re-checked (saved runs)` and does not recompute.
 - Pinned benchmarks persist search failures as G2 and page failures as PAGE_ERROR, even when the agent catches them. A follow-on G1 remains visible after the page error, and saved runs retain the same grounding verdict.
 
