@@ -5,6 +5,9 @@
 - **T308 product brief.** `docs/briefs/lgcov-product-brief-2026-12.md` — Dec 2026 facts
   from README / CHANGELOG / benchmark docs on main (0.7.0 PyPI, schema 2, T229, T284,
   ReplayGate row, G1–G6, real-PR n=1); unverified items marked.
+- **T301 why-us.** Credit Holdout in Related tools; lead with root vs propagated and the
+  in-repo override loop; demote calibrated judges to standard technique (per node / per KPI);
+  fill the ReplayGate miss-rate cell from `benchmark-speed.md` (demo #7 + LDR-81 #81 only).
 - **T300 message id upgrade.** A cassette recorded on langgraph 1.2.24 / langchain-core 1.8.x
   replays under 1.2.25 / 1.9.0 with zero drift and every node still served: default
   `BaseMessage.id` / encode-form `data.id` are ignored by compare and by `key_view`. A real
