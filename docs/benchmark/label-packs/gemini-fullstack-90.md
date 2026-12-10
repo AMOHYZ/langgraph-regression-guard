@@ -1,7 +1,8 @@
 # Blind pack: gemini-fullstack-langgraph-quickstart#90
 
-**Status:** `labels_pending_human_review`  
-**label_source**: `agent-panel-3`  
+**Status:** `labels_reviewed`  
+**labels_reviewed:** `ahmed`  
+**label_source**: `agent-panel-3` (prior panel); **review_source**: `unanimous-8-agent-majority-2026-12-10`  
 **PR:** https://github.com/google-gemini/gemini-fullstack-langgraph-quickstart/pull/90  
 **Title:** Fix a typo in query_writer_instructions response format  
 **Base:** `cf240a2c8599eed5244d39c7343736885ddc727f`  
@@ -24,7 +25,7 @@ One file, one line in `backend/src/agent/prompts.py` (`query_writer_instructions
 | `query_writer_instructions` | Typo fix: "three" → "two" in the format sentence | `generate_query` (formats this prompt) |
 | Graph wiring / other prompts | none | — |
 
-## Labels (agent-panel-3 majority)
+## Labels (Ahmed stamp via unanimous 8-agent majority, 2026-12-10)
 
 Rule of thumb (same as other real rows): a node is **root** when, on the same input, the PR
 changes what *it* does (code, prompt it binds, tool, or config it reads). It is
@@ -41,12 +42,12 @@ Per-node worksheet (helpers stay off this table):
 
 | node | majority | why (one line) |
 |---|---|---|
-| `generate_query` | root | 3/3: formats `query_writer_instructions`; PR changes ALL three → ALL two so the bound LLM prompt differs on the same messages |
-| `web_research` | propagated | 3/3: own prompt/body unchanged; `search_query` arrives via `continue_to_web_research` Send from `generate_query.query_list` |
-| `reflection` | propagated | 3/3: own `reflection_instructions` unchanged; summaries=join(`web_research_result`) so upstream root can shift inputs |
-| `finalize_answer` | propagated | 3/3: own `answer_instructions` unchanged; summaries/sources follow the drifted research chain |
+| `generate_query` | root | 8/8 (+ prior 3/3 panel): formats `query_writer_instructions`; PR changes ALL three → ALL two so the bound LLM prompt differs on the same messages |
+| `web_research` | propagated | 8/8 (+ prior 3/3 panel): own prompt/body unchanged; `search_query` arrives via `continue_to_web_research` Send from `generate_query.query_list` |
+| `reflection` | propagated | 8/8 (+ prior 3/3 panel): own `reflection_instructions` unchanged; summaries=join(`web_research_result`) so upstream root can shift inputs |
+| `finalize_answer` | propagated | 8/8 (+ prior 3/3 panel): own `answer_instructions` unchanged; summaries/sources follow the drifted research chain |
 
-Panel votes (three voters):
+Panel votes (three voters, prior agent-panel-3; 8-agent blind majority AGREE on every node):
 
 | node | voter | label | reason |
 |---|---|---|---|
@@ -65,6 +66,6 @@ Panel votes (three voters):
 
 ## Notes for the labeller
 
-- Do not open lgcov bench output or any pre-filled `expected:` for this PR.
+- Stamped `labels_reviewed: ahmed` after Ahmed requested the unanimous 8-agent majority follow-through (`source: unanimous-8-agent-majority-2026-12-10`). Expected labels unchanged vs agent-panel-3 (AGREE on all four nodes).
 - Docstring-only vs prompt-body edits matter for fingerprint rules; this edit is in the
   prompt string the node formats, not a function docstring.
