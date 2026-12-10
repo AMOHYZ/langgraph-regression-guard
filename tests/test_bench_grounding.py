@@ -295,6 +295,9 @@ def test_from_runs_of_committed_81_checks_grounding_and_scores_unchanged(tmp_pat
     assert row["invalid"] == []
     assert row["grounding"] == "checked, VALID"
     assert "grounding: checked, VALID" in md
+    assert row["pages_not_fetched_base"] == 5
+    assert row["pages_not_fetched_head"] == 0
+    assert "fixture pages not fetched: 5 (base) / 0 (head)" in md
     assert row["root"] == {"tp": 0, "fp": 0, "fn": 3, "precision": 0.0, "recall": 0.0, "f1": 0.0}
     assert row["found_root"] == []
     by_query = json.loads(default_fixture().read_text(encoding="utf-8"))["by_query"]
@@ -946,25 +949,27 @@ def test_page_record_mode_omits_pages_not_fetched_line(
 
 
 def test_from_runs_pages_not_fetched_key_present_shows_saved_counts(tmp_path: Path) -> None:
-    copied = tmp_path / "runs"
-    shutil.copytree(SAVED_RUNS, copied)
-    body = json.loads((copied / LDR81 / "grounding.json").read_text(encoding="utf-8"))
-    body["pages_not_fetched"] = {"base": [EXTRA_A, EXTRA_B, PAGE_URL], "head": []}
-    (copied / LDR81 / "grounding.json").write_text(json.dumps(body) + "\n", encoding="utf-8")
     code, results, md = _bench(
-        tmp_path, str(BENCH_DOCS), "--only", LDR81, "--from-runs", str(copied)
+        tmp_path, str(BENCH_DOCS), "--only", LDR81, "--from-runs", str(SAVED_RUNS)
     )
     assert code == 0
     row = _rows(results)[LDR81]
     assert row["grounding"] == "checked, VALID"
-    assert row["pages_not_fetched_base"] == 3
+    assert row["pages_not_fetched_legacy"] is False
+    assert row["pages_not_fetched_base"] == 5
     assert row["pages_not_fetched_head"] == 0
-    assert "fixture pages not fetched: 3 (base) / 0 (head)" in md
+    assert "fixture pages not fetched: 5 (base) / 0 (head)" in md
+    assert "not re-checked (saved runs)" not in md
 
 
 def test_from_runs_pages_not_fetched_key_absent_is_not_rechecked(tmp_path: Path) -> None:
+    copied = tmp_path / "runs"
+    shutil.copytree(SAVED_RUNS, copied)
+    body = json.loads((copied / LDR81 / "grounding.json").read_text(encoding="utf-8"))
+    body.pop("pages_not_fetched", None)
+    (copied / LDR81 / "grounding.json").write_text(json.dumps(body) + "\n", encoding="utf-8")
     code, results, md = _bench(
-        tmp_path, str(BENCH_DOCS), "--only", LDR81, "--from-runs", str(SAVED_RUNS)
+        tmp_path, str(BENCH_DOCS), "--only", LDR81, "--from-runs", str(copied)
     )
     assert code == 0
     row = _rows(results)[LDR81]

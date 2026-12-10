@@ -17,3 +17,4 @@ model's summary text). `base-nodes.json` / `head-nodes.json` are the T242 name l
 Fixture `misses` lists the 3 queries that were absent from `by_query` and live-fetched in that
 record-mode process (call order; any `live()` return, including hits or `[]`); replay uses only
 `by_query` — `misses` is last-writer metadata, not unresolved-at-replay.
+Strict replay re-verified VALID on 7122d34, 10 Dec 2026, 0 live GETs (runs-20261210-063522).
