@@ -629,6 +629,34 @@ From the OpenAI usage page: $0.84 in total for the 3 runs on 5 November. The pag
 | A/A at K=3, `gpt-6-luna`, 14 November, invalid | $0.09 | Requests, tokens, errors |
 | A/A at K=3, `gpt-6-luna`, 14 November, valid | $0.34 | Requests, tokens, errors |
 
+### Cost per accepted outcome (T296)
+
+One row per upstream agent PR. **source** is the guard PR that holds the committed evidence cited in the footnotes. Numbers are from committed files only; missing values say **not recorded** (no new estimates). Gemini recording estimates from the [Recording plan](#recording-plan-90--35--81--no-api-calls-this-week) are not copied into cost cells.
+
+| PR | source | model | $ per PR checked | $ per correct root label | wall time (record / strict replay) | judge calls | live GETs | labels source |
+|---|---|---|---|---|---|---|---|---|
+| [local-deep-researcher#81](https://github.com/langchain-ai/local-deep-researcher/pull/81) | [#299](https://github.com/AMOHYZ/langgraph-regression-guard/pull/299)[^t296-81-src] | Ollama (`llama3.2`)[^t296-81-model] | $0 (local model; compute not priced)[^t296-81-cost] | $0 (local model; compute not priced)[^t296-81-cost] | not recorded / not recorded[^t296-81-wall] | not recorded[^t296-judge] | not recorded / 0[^t296-81-gets] | `agent-panel-3 (single model family), unanimous on 13/13 nodes`[^t296-81-labels] |
+| [open_deep_research#163](https://github.com/langchain-ai/open_deep_research/pull/163) | [#64](https://github.com/AMOHYZ/langgraph-regression-guard/pull/64)[^t296-163-src] | `gpt-6-luna`[^t296-163-model] | ~$0.16 (estimate)[^t296-163-cost] | n/a (0 correct roots)[^t296-163-root] | 538 s (live both sides) / n/a[^t296-163-wall] | not recorded[^t296-judge] | not recorded | hand labels (`labels_reviewed`)[^t296-163-labels] |
+| [gemini-fullstack#90](https://github.com/google-gemini/gemini-fullstack-langgraph-quickstart/pull/90) | [#307](https://github.com/AMOHYZ/langgraph-regression-guard/pull/307)[^t296-90-src] | Gemini (paid)[^t296-90-model] | not run (paid, needs Ahmed's OK)[^t296-90-run] | not run (paid, needs Ahmed's OK)[^t296-90-run] | not run (paid, needs Ahmed's OK)[^t296-90-run] | not run (paid, needs Ahmed's OK)[^t296-90-run] | not run (paid, needs Ahmed's OK)[^t296-90-run] | `agent-majority-8` / `pending-human`[^t296-90-labels] |
+
+[^t296-81-src]: Guard [#299](https://github.com/AMOHYZ/langgraph-regression-guard/pull/299) archived the pass-2 hashed pair and validity checks; current default hashed runs + `grounding.json` are under [`tests/fixtures/bench_runs/local-deep-researcher-81/`](../tests/fixtures/bench_runs/local-deep-researcher-81/) (T292 / [#295](https://github.com/AMOHYZ/langgraph-regression-guard/pull/295)).
+[^t296-81-model]: [Recording plan](#recording-plan-90--35--81--no-api-calls-this-week) — `llm_provider: ollama`, `local_llm: llama3.2`.
+[^t296-81-cost]: Same section: Ollama **$0** LLM. After (with-search) named 3 of 3 correct roots ([Metrics from results](#metrics-from-results-offline)); spend stays $0.
+[^t296-81-wall]: Pass-2 / T292 wall seconds are not in committed keep-runs JSON. The [30 Nov Before](#live-t162-score-81) table lists 507.33 s for the empty-fixture keep-runs path only — not the stubbed/T292 with-search run, so it is not cited here.
+[^t296-81-gets]: Strict: [T292](#t211-live-probe-re-score-81) and [`local-deep-researcher-81/README.md`](../tests/fixtures/bench_runs/local-deep-researcher-81/README.md) (“zero live page GETs” / “0 live GETs”). Record: “Full pages were fetched live” with no integer → not recorded.
+[^t296-81-labels]: [Labels](#real-prs) — `agent-panel-3 (single model family), unanimous on 13/13 nodes` (includes local-deep-researcher-81).
+[^t296-163-src]: Guard [#64](https://github.com/AMOHYZ/langgraph-regression-guard/pull/64) recorded the scored `gpt-6-luna` run; spend derivation is this [Cost per run](#cost-per-run) section (5 Nov usage page).
+[^t296-163-model]: [Second run, on `gpt-6-luna`](#second-run-on-gpt-6-luna).
+[^t296-163-cost]: **Estimate**, not a per-run meter read. [Cost per run](#cost-per-run): OpenAI usage page **$0.84** total for the **3** runs on 5 November; Pilot `gpt-4.1` **$0.52**. The page does not split the **two** `gpt-6-luna` runs (invalid unscored + scored), so each figure is the average of what remains after the pilot: **($0.84 − $0.52) / 2 = $0.16** → About $0.16. Same figure in the luna KPI Spend row. Divisor **2** is those two luna runs — not two PRs or two passes. Including the invalid run, getting the one scored result cost about $0.32.
+[^t296-163-root]: [Metrics from results (offline)](#metrics-from-results-offline) and [Offline T162 score (#163)](#offline-t162-score-163): abstained, named **no** root (precision undefined, recall 0/6) → 0 correct roots.
+[^t296-163-wall]: 538 s, both sides ([Second run, on `gpt-6-luna`](#second-run-on-gpt-6-luna)). No pin/cache record vs strict-replay pair for #163.
+[^t296-163-labels]: [Labels](#real-prs) / [Baselines](#baselines) — human-reviewed hand labels in [`open_deep_research-163.yaml`](benchmark/open_deep_research-163.yaml).
+[^t296-90-src]: Guard [#307](https://github.com/AMOHYZ/langgraph-regression-guard/pull/307) stamped labels; run not recorded.
+[^t296-90-model]: [Recording plan](#recording-plan-90--35--81--no-api-calls-this-week) Gemini defaults (estimate band not used as a cost cell).
+[^t296-90-run]: [Limitations](#limitations) / [Metrics from results](#metrics-from-results-offline): labelled, run not recorded.
+[^t296-90-labels]: [`gemini-fullstack-90.yaml`](benchmark/gemini-fullstack-90.yaml) `labels_source: agent-majority-8`, `labels_reviewed: pending-human`.
+[^t296-judge]: No committed config or run log records a judge-call count of 0 for these rows. Narrative says a judge on a real PR was not measured and `report_claims_supported` was **Not judged** — not used as a zero count.
+
 ## Rounds
 
 A [benchmark round](benchmark-rounds.md) locks a run's commits and cases, and an exposure ledger records which cases each candidate has seen. `lgcov round check` fails if a locked SHA moved or a case was already exposed to that candidate in another round. [The #163 round](benchmark/rounds/t101-163/lgcov-round.yaml) is locked retroactively: its runs came first.
