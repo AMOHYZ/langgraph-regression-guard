@@ -1,7 +1,7 @@
 # Blind pack: gemini-fullstack-langgraph-quickstart#90
 
 **Status:** `labels_reviewed`  
-**labels_reviewed:** `ahmed`  
+**labels_reviewed:** `majority-8`  
 **label_source**: `agent-panel-3` (prior panel); **review_source**: `unanimous-8-agent-majority-2026-12-10`  
 **PR:** https://github.com/google-gemini/gemini-fullstack-langgraph-quickstart/pull/90  
 **Title:** Fix a typo in query_writer_instructions response format  
@@ -25,7 +25,7 @@ One file, one line in `backend/src/agent/prompts.py` (`query_writer_instructions
 | `query_writer_instructions` | Typo fix: "three" → "two" in the format sentence | `generate_query` (formats this prompt) |
 | Graph wiring / other prompts | none | — |
 
-## Labels (Ahmed stamp via unanimous 8-agent majority, 2026-12-10)
+## Labels (`labels_reviewed: majority-8`, unanimous 8-agent majority, 2026-12-10)
 
 Rule of thumb (same as other real rows): a node is **root** when, on the same input, the PR
 changes what *it* does (code, prompt it binds, tool, or config it reads). It is
@@ -66,6 +66,6 @@ Panel votes (three voters, prior agent-panel-3; 8-agent blind majority AGREE on 
 
 ## Notes for the labeller
 
-- Stamped `labels_reviewed: ahmed` after Ahmed requested the unanimous 8-agent majority follow-through (`source: unanimous-8-agent-majority-2026-12-10`). Expected labels unchanged vs agent-panel-3 (AGREE on all four nodes).
+- Stamped `labels_reviewed: majority-8` from the unanimous 8-agent majority Ahmed invoked (`source: unanimous-8-agent-majority-2026-12-10`). Expected labels unchanged vs agent-panel-3 (AGREE on all four nodes).
 - Docstring-only vs prompt-body edits matter for fingerprint rules; this edit is in the
   prompt string the node formats, not a function docstring.
