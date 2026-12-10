@@ -140,7 +140,11 @@ def test_promoted_t171_rows_are_labels_reviewed(
 ) -> None:
     path = Path(__file__).resolve().parents[1] / "docs" / "benchmark" / f"{stem}.yaml"
     b = parse_benchmark(path.stem, yaml.safe_load(path.read_text("utf-8")), path.parent)
-    assert b.status == "labels_reviewed"
+    # #90 holds agent-majority labels pending human review; other packs stay reviewed.
+    if stem == "gemini-fullstack-90":
+        assert b.status == "labels_pending_human_review"
+    else:
+        assert b.status == "labels_reviewed"
     assert b.root == root
     assert b.propagated == propagated
     if stem == "local-deep-researcher-81":

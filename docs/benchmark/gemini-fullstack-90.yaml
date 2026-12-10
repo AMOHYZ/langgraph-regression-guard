@@ -1,7 +1,12 @@
-# T171 pack promoted (T101-B): google-gemini/gemini-fullstack-langgraph-quickstart#90.
-# Labels: agent-panel-3 (single model family), unanimous on 4/4 worksheet nodes.
-# status: labels_reviewed — confirmed, but no recorded runs here. Do not invent runs.
-status: labels_reviewed
+# T171 pack: google-gemini/gemini-fullstack-langgraph-quickstart#90.
+# agent-majority labels (8 agents, unanimous), not human-reviewed.
+# Free-form stamps: labels_source: agent-majority-8; labels_reviewed: pending-human.
+# Provenance: source: unanimous-8-agent-majority-2026-12-10 (AGREE with prior
+# agent-panel-3 on all four worksheet nodes). Untouched: none of the four.
+# Schema status is labels_pending_human_review (pending human) — do not invent runs.
+status: labels_pending_human_review
+labels_source: agent-majority-8
+labels_reviewed: pending-human
 graph: backend/src/agent/graph.py:graph
 base_ref: cf240a2c8599eed5244d39c7343736885ddc727f
 head_ref: 8e6f3f576febcec6a15dd6b7449fb27bf38a2c53
@@ -15,4 +20,8 @@ expected:
 hard_cases: [send_fanout]
 notes: >-
   Pack: docs/benchmark/label-packs/gemini-fullstack-90.md.
+  agent-majority labels (8 agents, unanimous), not human-reviewed.
+  labels_source: agent-majority-8; labels_reviewed: pending-human;
+  source: unanimous-8-agent-majority-2026-12-10
+  (AGREE with prior agent-panel-3 on all four worksheet nodes).
   Unchanged node helpers (continue_to_web_research) stay off the worksheet.
