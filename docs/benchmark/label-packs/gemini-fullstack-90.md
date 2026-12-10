@@ -1,14 +1,17 @@
 # Blind pack: gemini-fullstack-langgraph-quickstart#90
 
-**Status:** `labels_reviewed`  
-**labels_reviewed:** `majority-8`  
-**label_source**: `agent-panel-3` (prior panel); **review_source**: `unanimous-8-agent-majority-2026-12-10`  
+**Status:** `labels_pending_human_review`  
+**labels_source:** `agent-majority-8`  
+**labels_reviewed:** `pending-human`  
+**label_source**: `agent-panel-3` (prior panel votes below); **review_source**: `unanimous-8-agent-majority-2026-12-10`  
 **PR:** https://github.com/google-gemini/gemini-fullstack-langgraph-quickstart/pull/90  
 **Title:** Fix a typo in query_writer_instructions response format  
 **Base:** `cf240a2c8599eed5244d39c7343736885ddc727f`  
 **Head:** `8e6f3f576febcec6a15dd6b7449fb27bf38a2c53`  
 **Graph (typical):** `backend/src/agent/graph.py` — nodes `generate_query`, `web_research`,
 `reflection`, `finalize_answer` (plus Send fan-out helper `continue_to_web_research`).
+
+agent-majority labels (8 agents, unanimous), not human-reviewed.
 
 ## Diff summary
 
@@ -25,7 +28,7 @@ One file, one line in `backend/src/agent/prompts.py` (`query_writer_instructions
 | `query_writer_instructions` | Typo fix: "three" → "two" in the format sentence | `generate_query` (formats this prompt) |
 | Graph wiring / other prompts | none | — |
 
-## Labels (`labels_reviewed: majority-8`, unanimous 8-agent majority, 2026-12-10)
+## Labels (`labels_source: agent-majority-8`, `labels_reviewed: pending-human`)
 
 Rule of thumb (same as other real rows): a node is **root** when, on the same input, the PR
 changes what *it* does (code, prompt it binds, tool, or config it reads). It is
@@ -66,6 +69,6 @@ Panel votes (three voters, prior agent-panel-3; 8-agent blind majority AGREE on 
 
 ## Notes for the labeller
 
-- Stamped `labels_reviewed: majority-8` from the unanimous 8-agent majority Ahmed invoked (`source: unanimous-8-agent-majority-2026-12-10`). Expected labels unchanged vs agent-panel-3 (AGREE on all four nodes).
+- Stamped `labels_source: agent-majority-8` and `labels_reviewed: pending-human` (`source: unanimous-8-agent-majority-2026-12-10`). agent-majority labels (8 agents, unanimous), not human-reviewed. Expected labels AGREE with prior agent-panel-3 on all four nodes.
 - Docstring-only vs prompt-body edits matter for fingerprint rules; this edit is in the
   prompt string the node formats, not a function docstring.
