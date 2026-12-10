@@ -64,6 +64,16 @@
       "status": 403
     }
   },
+  "pages_not_fetched": {
+    "base": [
+      "https://itdp.org/publication/sta-2023-spotlight-paris-france/",
+      "https://parisjetaime.com/eng/",
+      "https://www.createstreets.com/reclaiming-the-city-how-paris-is-transforming-public-space-through-pedestrianization-and-greening/",
+      "https://www.theguardian.com/world/2026/apr/05/how-paris-swapped-cars-for-bikes-and-remade-its-streets",
+      "https://www.tripadvisor.com/Tourism-g187147-Paris_Ile_de_France-Vacations.html"
+    ],
+    "head": []
+  },
   "pages_status_0": 0,
   "pages_total": 7,
   "pages_unstable": 1,
