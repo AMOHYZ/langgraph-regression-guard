@@ -7,6 +7,7 @@ import pytest
 from lgcov.judges import KPI, JudgeInfraError, NodeState, Verdict
 from lgcov.sampling import (
     Sample,
+    aa_false_alarms,
     case_stats,
     gate_exit_code,
     gate_kpis,
@@ -18,7 +19,7 @@ from lgcov.sampling import (
     usage_tokens,
     worse_case_lines,
 )
-from lgcov.stats import required_n
+from lgcov.stats import required_n, wilson
 
 KPI_ = KPI.binary("grounded", "every claim is supported", "Is every claim supported?")
 POLITE = KPI.binary("polite", "the answer is polite", "Is the answer polite?")
@@ -292,6 +293,49 @@ def test_the_same_drop_on_10_cases_is_inconclusive_and_prints_the_required_n() -
     )
     assert gate_exit_code([stats]) == 0  # INCONCLUSIVE exits 0 by default...
     assert gate_exit_code([stats], inconclusive_blocks=True) == 1  # ...1 with the switch, never 2
+
+
+# T305: the A/A false-alarm rate beside N*, from counts; no count is "not measured", never 0.
+def test_aa_false_alarms_print_the_wilson_ci() -> None:
+    lo, hi = wilson(0, 12)
+    assert lo == 0.0 and hi == pytest.approx(0.2425, abs=1e-4)
+    assert aa_false_alarms((0, 12)) == "A/A false alarms 0/12 (95% CI 0–0.24)"
+
+
+def test_aa_false_alarms_with_no_runs_are_not_measured_never_zero() -> None:
+    text = aa_false_alarms(None)
+    assert text == "A/A false alarms: not measured"
+    assert "0/" not in text
+
+
+def test_the_aa_line_sits_below_the_gate_table_after_a_blank_line() -> None:
+    base, new = _drop(10, 1)
+    lines = render_gate_table([kpi_stats(KPI_, 1, base, new)])
+    assert lines[2:7] == [
+        "| grounded | 10 | 100% | 90% | -0.10 [-0.40, +0.21] | 1.000 | 0.05 | 0.27 | 71 "
+        "| ⚠️ INCONCLUSIVE | — |",
+        "| ⚠️ underpowered: need 61 more cases for grounded (N*=71) |" + " |" * 10,
+        "",  # without it, markdown reads the next line as one more table row
+        "A/A false alarms: not measured",
+        "",
+    ]
+    measured = render_gate_table([kpi_stats(KPI_, 1, base, new)], aa=(1, 20))
+    assert measured[5] == "A/A false alarms 1/20 (95% CI 0.01–0.24)"
+
+
+def test_the_aa_line_shows_with_no_underpowered_kpi() -> None:
+    base, new = _drop(200, 20)
+    lines = render_gate_table([kpi_stats(KPI_, 1, base, new)])
+    assert not any("underpowered" in line for line in lines)
+    assert lines[3:5] == ["", "A/A false alarms: not measured"]
+
+
+def test_the_aa_line_shows_once_under_two_underpowered_kpis() -> None:
+    base, new = _drop(10, 1)
+    gated = gate_kpis([kpi_stats(KPI_, 1, base, new), kpi_stats(POLITE, 1, base, new)])
+    lines = render_gate_table(gated)
+    assert sum("underpowered" in line for line in lines) == 2
+    assert sum("A/A false alarms" in line for line in lines) == 1
 
 
 def test_holm_stops_a_borderline_kpi_from_blocking() -> None:
