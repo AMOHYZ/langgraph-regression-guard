@@ -39,6 +39,7 @@ from lgcov.stats import (
     holm_adjusted,
     no_drop_cases,
     paired_test,
+    wilson,
 )
 
 # Gateways name token counts either way; both are accepted.
@@ -534,11 +535,29 @@ def _p(p: float | None) -> str:
     return "—" if p is None else "<0.001" if p < 0.001 else f"{p:.3f}"
 
 
+def _rate_end(v: float) -> str:
+    return "0" if v == 0 else "1" if v == 1 else f"{v:.2f}"
+
+
+def aa_false_alarms(counts: tuple[int, int] | None) -> str:
+    """T305: the A/A false-alarm rate, from (alarms, runs) with its Wilson 95% CI. A false
+    alarm is an A/A (base-vs-base) run on which the gate gave any BLOCK or attribution named
+    any root. None, or no runs, is "not measured": never 0, which would claim no false alarm."""
+    if counts is None or counts[1] == 0:
+        return "A/A false alarms: not measured"
+    alarms, runs = counts
+    lo, hi = wilson(alarms, runs)
+    return f"A/A false alarms {alarms}/{runs} (95% CI {_rate_end(lo)}–{_rate_end(hi)})"
+
+
 def render_gate_table(
-    stats: Sequence[KpiStats], alpha: float = 0.05, power: float = 0.8
+    stats: Sequence[KpiStats],
+    alpha: float = 0.05,
+    power: float = 0.8,
+    aa: tuple[int, int] | None = None,
 ) -> list[str]:
     """T091, markdown: one row per KPI, plus a ⚠️ row under an INCONCLUSIVE one that has
-    fewer cases than it needs (N*)."""
+    fewer cases than it needs (N*); below the table, the A/A false-alarm rate (T305)."""
     lines = [
         "| KPI | n | base | PR | Δ (95% CI) | p adj. | δ | MDE | N* | verdict | root |",
         "|---|---|---|---|---|---|---|---|---|---|---|",
@@ -578,6 +597,8 @@ def render_gate_table(
             lines.append(f"| {icon} new failure: {what} |" + " |" * 10)
         lines += lost
     lines += [
+        "",  # a line right after a table, with no blank between, is read as one more row
+        aa_false_alarms(aa),
         "",
         f"Cases paired base vs PR. p adj.: Holm across the K_gate = {k_gate(stats)} blocking "
         "KPIs, Benjamini-Hochberg across advisory ones. δ: non-inferiority margin. MDE: "
