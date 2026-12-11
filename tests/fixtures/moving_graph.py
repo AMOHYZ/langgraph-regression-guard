@@ -34,7 +34,9 @@ def lookup_order(state: State) -> State:  # the 1 tool
 def respond(state: State) -> State:
     repo = os.environ.get("LGCOV_MOVE_REPO")
     if repo:
-        git = ["git", "-C", repo, "commit", "-q", "--allow-empty", "-m", "moved mid-run"]
+        # Copied into a temp project as graph.py, so it can't import fixtures.git_repo's NO_SIGN.
+        no_sign = ["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"]
+        git = ["git", *no_sign, "-C", repo, "commit", "-q", "--allow-empty", "-m", "moved mid-run"]
         subprocess.run(git, check=True, capture_output=True)
     ctx = state.get("tool_result", "")
     return {"answer": fake_llm(f"{SYSTEM_PROMPT}\n{ctx}\n{state['question']}")}

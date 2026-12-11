@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fixtures.git_repo import NO_SIGN
 from langchain_core.messages import AIMessage
 
 from lgcov.attribution import NEEDS_LIVE, NOT_PROBED, Benchmark
@@ -147,7 +148,17 @@ class _Project:
 
     def _git(self, *args: str) -> None:
         subprocess.run(
-            ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(self.repo), *args],
+            [
+                "git",
+                *NO_SIGN,
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-C",
+                str(self.repo),
+                *args,
+            ],
             check=True,
             capture_output=True,
         )

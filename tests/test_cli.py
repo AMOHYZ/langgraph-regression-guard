@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
+from fixtures.git_repo import NO_SIGN
 from fixtures.graphs import ASK, Ask, AskData, AskDataShorter, AskModel, AskModelShorter, ask
 from fixtures.langsmith_api import EXAMPLES, KEY, Fake, Reply
 
@@ -3159,7 +3160,7 @@ def test_cli_bench_reads_base_and_head_from_git_refs(tmp_path: Path) -> None:
 
     def git(*args: str) -> None:
         subprocess.run(
-            ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(repo), *args],
+            ["git", *NO_SIGN, "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(repo), *args],
             check=True,
             capture_output=True,
         )
