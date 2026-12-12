@@ -48,6 +48,7 @@ from lgcov.attribution import (
     Result,
     Score,
     apply_live_probe,
+    apply_send_sibling_labels,
     classify,
     demote_merged_readers,
     explain_runs,
@@ -635,11 +636,18 @@ def _node_labels(
         route_hits,
     )
     labels = demote_merged_readers(labels, readers)
+    # T318: Send fan-out siblings — payload-first pairing + single-swap on operator.add.
+    ch = channels[0] or channels[1]
+    for recorded, steps in zip(runs, fresh, strict=True):
+        labels, send_bad = apply_send_sibling_labels(labels, recorded.steps, steps, ch)
+        if isinstance(send_bad, Unsupported):
+            return labels, send_bad
     # The trust rules: the PR's code writes the units, so only a root unit, which blocks too, can
     # take its container's label away. A unit base never recorded is never propagated (`classify`).
     labels = _without_containers(labels, set(labels.root) - top)
     # T133: occurrence pairing is per run; any mismatched visit counts make attribution unsafe.
-    # Case 6: pass steps so add_messages id-only changes can become unsupported.
+    # T318 narrows that for Send fan-out workers (see guard_labels). Case 6: pass steps so
+    # add_messages id-only changes can become unsupported.
     for recorded, steps in zip(runs, fresh, strict=True):
         guarded, bad = guard_labels(
             labels,
@@ -662,6 +670,7 @@ def _without_containers(labels: NodeLabels, explaining: Collection[str]) -> Node
         {n: why for n, why in labels.inconclusive.items() if n not in gone},
         {n: k for n, k in labels.routing.items() if n not in gone},
         {n: p for n, p in labels.parts.items() if n not in gone},
+        {n: t for n, t in labels.notes.items() if n not in gone},
     )
 
 

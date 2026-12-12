@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **T318 Send-sibling attribution.** Same-name Send fan-out workers on an `operator.add`
+  reducer pair base↔head by normalised payload hash (fan-out position only as a tie-break);
+  unmatched siblings are added/removed, never root; the worker is root only when a single-swap
+  fold restores the base channel. Custom reducers and `add_messages` refuse with
+  `unsupported`. Occurrence visit-count mismatches still clear labels except for those Send
+  workers. Builds on #279 Rule A. Credit: capitaharlock (forum 5392/9), BlameGraph (5392/10).
 - **Floating tag `@v0`.** Now points at **0.7.0** (was 0.6.0). Consumers on `uses: AMOHYZ/langgraph-regression-guard@v0` move from 0.6.0 → 0.7.0.
 - **Lock bump.** `uv.lock` resolves langgraph **1.2.25** and langchain-core **1.9.0**
   (was 1.2.16 / 1.6.13). `pyproject.toml` lower bounds unchanged. Demo #7 serve counts

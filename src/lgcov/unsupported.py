@@ -145,7 +145,7 @@ def _mismatch(base: Mapping[str, int], fresh: Mapping[str, int]) -> tuple[str, i
 
 
 def _empty(labels: NodeLabels) -> NodeLabels:
-    return NodeLabels((), (), {}, dict(labels.routing), dict(labels.parts))
+    return NodeLabels((), (), {}, dict(labels.routing), dict(labels.parts), dict(labels.notes))
 
 
 def _graph_missing_reasons(labels: NodeLabels) -> frozenset[str]:
@@ -217,11 +217,21 @@ def guard_labels(
     labelled = bool(labels.root or labels.propagated or labels.inconclusive)
 
     if counts is not None and labelled:
-        hit = _mismatch(counts[0], counts[1])
-        if hit is not None:
-            node, fresh, base = hit
+        # T318: Send fan-out workers paired by payload hash skip whole-run occurrence;
+        # unmatched siblings become added/removed under apply_send_sibling_labels.
+        from lgcov.attribution import send_targets
+
+        send_nodes: frozenset[str] = frozenset()
+        if steps is not None:
+            send_nodes = send_targets(steps[0]) | send_targets(steps[1])
+        for node in sorted(set(counts[0]) | set(counts[1])):
+            left, right = counts[0].get(node, 0), counts[1].get(node, 0)
+            if left == right or left == 0 or right == 0:
+                continue
+            if node in send_nodes:
+                continue
             return empty, Unsupported(
-                f"occurrence pairing is unsafe: node {node!r} ran {fresh}x, baseline has {base}x",
+                f"occurrence pairing is unsafe: node {node!r} ran {right}x, baseline has {left}x",
                 "occurrence",
             )
 
@@ -234,6 +244,7 @@ def guard_labels(
             {n: why for n, why in labels.inconclusive.items() if n not in missing_nodes},
             {n: k for n, k in labels.routing.items() if n not in missing_nodes},
             {n: p for n, p in labels.parts.items() if n not in missing_nodes},
+            {n: t for n, t in labels.notes.items() if n not in missing_nodes},
         )
         return kept, Unsupported(
             "graph shape missing or untrusted: an added or removed node can't be "
@@ -255,6 +266,7 @@ def guard_labels(
                 {n: why for n, why in labels.inconclusive.items() if n not in sided},
                 {n: k for n, k in labels.routing.items() if n not in sided},
                 {n: p for n, p in labels.parts.items() if n not in sided},
+                {n: t for n, t in labels.notes.items() if n not in sided},
             )
             return kept, Unsupported(
                 "looks like a rename: nodes removed "
