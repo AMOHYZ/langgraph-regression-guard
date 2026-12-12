@@ -199,6 +199,7 @@ served, which rules out the first two.
 - **A subgraph container and a tools-node container still run live.** Schema 2 serves
   matching inner nodes and tool calls as units. A schema-1 cassette has no units, so those
   innards run live on every PR.
+- Cassettes recorded on LangGraph 1.2.25 replay with 0 drift on 1.3.2 and 1.3.3 (tests/test_t311_lg13_message_ids.py).
 
 Served vs `--live` on the demo, measured: [docs/benchmark-speed.md](docs/benchmark-speed.md) (`make bench-speed`).
 
