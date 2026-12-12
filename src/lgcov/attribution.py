@@ -18,16 +18,18 @@ on head, `diff`, an optional `why`).
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from statistics import fmean
-from typing import Literal
+from typing import Any, Literal, Protocol
 
 from lgcov.miss_rate import MissRate
 from lgcov.miss_rate import render as render_miss_rates
+from lgcov.normalize import key_view
 from lgcov.stats import wilson
 
 HARD_CASES = ("send_fanout", "subgraph", "loop")
@@ -370,6 +372,8 @@ class NodeLabels:
     routing: dict[str, int] = field(default_factory=dict)
     # T239: changed part names on a labelled unit (from the recording vs head's parts).
     parts: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    # T318: Send-sibling attribution detail (payload hashes / proven sibling), per node.
+    notes: dict[str, str] = field(default_factory=dict)
 
 
 def verdict_json(labels: NodeLabels, unsupported_reason: str | None = None) -> str:
@@ -377,6 +381,7 @@ def verdict_json(labels: NodeLabels, unsupported_reason: str | None = None) -> s
     stream or `_run_root` order. Byte-identical when only sibling event order differs."""
     doc = {
         "inconclusive": dict(sorted(labels.inconclusive.items())),
+        "notes": dict(sorted(labels.notes.items())),
         "propagated": list(labels.propagated),
         "root": list(labels.root),
         "unsupported": unsupported_reason,
@@ -461,7 +466,226 @@ def demote_merged_readers(labels: NodeLabels, readers: Collection[str]) -> NodeL
         {n: why for n, why in labels.inconclusive.items() if n not in readers},
         {n: k for n, k in labels.routing.items() if n not in readers},
         {n: p for n, p in labels.parts.items() if n not in readers},
+        {n: t for n, t in labels.notes.items() if n not in readers},
     )
+
+
+class _SendStep(Protocol):
+    @property
+    def node(self) -> str: ...
+
+    @property
+    def input(self) -> object: ...
+
+    @property
+    def output(self) -> object: ...
+
+    @property
+    def goto(self) -> list[Any] | None: ...
+
+    @property
+    def routed(self) -> list[Any] | None: ...
+
+
+@dataclass(frozen=True)
+class SendSiblingPairing:
+    """T318: base↔head pairing of one Send-target node's visits on a reducer key."""
+
+    node: str
+    key: str
+    paired: tuple[tuple[str, str], ...]  # (base_hash, head_hash) short ids
+    added: tuple[str, ...]
+    removed: tuple[str, ...]
+    proven: tuple[str, ...]  # base-side short hashes that pass single-swap
+    note: str
+    channel_drifted: bool = False
+
+
+_ADD_FP = "BinaryOperatorAggregate:_operator:add"
+_ADD_MESSAGES_REASON = "add_messages id merge not yet supported for single-swap"
+
+
+def payload_hash(value: object) -> str:
+    """Short stable id of a normalised Send payload (serve-key view, no ignore_paths)."""
+    try:
+        text = json.dumps(key_view(value, (), False), sort_keys=True, default=str)
+    except TypeError:
+        text = repr(value)
+    return hashlib.sha256(text.encode()).hexdigest()[:12]
+
+
+def send_targets(steps: Sequence[Any]) -> frozenset[str]:
+    """Node names that appear as `Send` targets in `goto` / `routed`."""
+    found: set[str] = set()
+    for step in steps:
+        for bag in (getattr(step, "goto", None), getattr(step, "routed", None)):
+            if not bag:
+                continue
+            for item in bag:
+                if isinstance(item, Mapping) and "send" in item:
+                    found.add(str(item["send"]))
+    return frozenset(found)
+
+
+def _reducer_kind(fp: str) -> Literal["add", "add_messages", "custom"]:
+    if fp == _ADD_FP:
+        return "add"
+    if not fp.startswith("BinaryOperatorAggregate:"):
+        return "custom"
+    from langgraph.graph.message import add_messages
+
+    from lgcov.unsupported import _operator_id
+
+    if fp == f"BinaryOperatorAggregate:{_operator_id(add_messages)}":
+        return "add_messages"
+    return "custom"
+
+
+def _writes(steps: Sequence[_SendStep], node: str, key: str) -> list[tuple[str, object]]:
+    """Fan-out-order (step order) payload hash + reducer write for `node`."""
+    out: list[tuple[str, object]] = []
+    for step in steps:
+        if step.node != node:
+            continue
+        wrote = step.output if isinstance(step.output, Mapping) else {}
+        if key not in wrote:
+            continue
+        out.append((payload_hash(step.input), wrote[key]))
+    return out
+
+
+def _pair_hashes(
+    base: Sequence[tuple[str, object]], head: Sequence[tuple[str, object]]
+) -> tuple[list[tuple[int, int]], list[int], list[int]]:
+    """Pair by payload hash; position among equal hashes is the only tie-break. Never force."""
+    used_head: set[int] = set()
+    paired: list[tuple[int, int]] = []
+    by_hash: dict[str, list[int]] = {}
+    for i, (h, _) in enumerate(head):
+        by_hash.setdefault(h, []).append(i)
+    cursor: dict[str, int] = {}
+    for bi, (bh, _) in enumerate(base):
+        opts = by_hash.get(bh, [])
+        at = cursor.get(bh, 0)
+        if at < len(opts):
+            hi = opts[at]
+            cursor[bh] = at + 1
+            used_head.add(hi)
+            paired.append((bi, hi))
+    removed = [i for i in range(len(base)) if i not in {p[0] for p in paired}]
+    added = [i for i in range(len(head)) if i not in used_head]
+    return paired, removed, added
+
+
+def _fold_add(writes: Sequence[object]) -> object:
+    """Fold operator.add over reducer chunk writes (lists / values)."""
+    if not writes:
+        return []
+    acc: Any = writes[0]
+    for chunk in writes[1:]:
+        acc = acc + chunk
+    return acc
+
+
+def pair_send_siblings(
+    base_steps: Sequence[_SendStep],
+    head_steps: Sequence[_SendStep],
+    channels: Mapping[str, str] | None,
+) -> SendSiblingPairing | None:
+    """Pair one Send fan-out worker on an operator.add key, or None when not applicable."""
+    if not channels:
+        return None
+    targets = send_targets(base_steps) | send_targets(head_steps)
+    keys = reducer_keys(channels)
+    for node in sorted(targets):
+        for key in sorted(keys):
+            base_w = _writes(base_steps, node, key)
+            head_w = _writes(head_steps, node, key)
+            if len(base_w) < 1 and len(head_w) < 1:
+                continue
+            if len(base_w) + len(head_w) < 2:
+                continue
+            fp = channels.get(key, "")
+            kind = _reducer_kind(fp)
+            paired_ix, removed_ix, added_ix = _pair_hashes(base_w, head_w)
+            paired = tuple((base_w[bi][0], head_w[hi][0]) for bi, hi in paired_ix)
+            added = tuple(head_w[i][0] for i in added_ix)
+            removed = tuple(base_w[i][0] for i in removed_ix)
+            proven: list[str] = []
+            drifted = False
+            if kind == "add" and not added and not removed and paired_ix:
+                base_fold = _fold_add([w for _, w in base_w])
+                head_slots = [head_w[hi][1] for _, hi in sorted(paired_ix, key=lambda p: p[0])]
+                if len(head_slots) == len(base_w):
+                    drifted = _fold_add(head_slots) != base_fold
+                    if drifted:
+                        for bi, _hi in paired_ix:
+                            trial = list(head_slots)
+                            trial[bi] = base_w[bi][1]
+                            if _fold_add(trial) == base_fold:
+                                proven.append(base_w[bi][0])
+            note = (
+                f"paired [{', '.join(f'{a}/{b}' for a, b in paired)}]; "
+                f"removed [{', '.join(removed)}]; "
+                f"added [{', '.join(added)}]; "
+                f"proven [{', '.join(proven)}]"
+            )
+            return SendSiblingPairing(
+                node, key, paired, added, removed, tuple(proven), note, drifted
+            )
+    return None
+
+
+def apply_send_sibling_labels(
+    labels: NodeLabels,
+    base_steps: Sequence[_SendStep],
+    head_steps: Sequence[_SendStep],
+    channels: Mapping[str, str] | None,
+) -> tuple[NodeLabels, Any]:
+    """T318: label a Send fan-out worker by single-swap on operator.add, or unsupported.
+
+    Second value is `Unsupported | None` (lazy import avoids a cycle with that module).
+    """
+    from lgcov.unsupported import Unsupported
+
+    pairing = pair_send_siblings(base_steps, head_steps, channels)
+    if pairing is None or not channels:
+        return labels, None
+    kind = _reducer_kind(channels.get(pairing.key, ""))
+    empty = NodeLabels((), (), {}, dict(labels.routing), dict(labels.parts))
+    if kind == "add_messages":
+        return empty, Unsupported(_ADD_MESSAGES_REASON, "add_messages_swap")
+    if kind == "custom":
+        return empty, Unsupported(
+            f"custom reducer on channel {pairing.key!r} is not supported for single-swap "
+            "Send-sibling attribution",
+            "custom_reducer",
+        )
+    node, notes = pairing.node, {**labels.notes, pairing.node: pairing.note}
+    # Order-only / identical fold → notes only, no root/changed.
+    if not pairing.added and not pairing.removed and not pairing.channel_drifted:
+        return replace(labels, notes=notes), None
+    if pairing.added or pairing.removed or not pairing.proven:
+        unsure = {
+            **{n: w for n, w in labels.inconclusive.items() if n != node},
+            node: f"changed: {pairing.note}",
+        }
+        return NodeLabels(
+            tuple(n for n in labels.root if n != node),
+            tuple(n for n in labels.propagated if n != node),
+            unsure,
+            {n: k for n, k in labels.routing.items() if n != node},
+            {n: p for n, p in labels.parts.items() if n != node},
+            notes,
+        ), None
+    return NodeLabels(
+        tuple(dict.fromkeys((*labels.root, node))),
+        tuple(n for n in labels.propagated if n != node),
+        {n: w for n, w in labels.inconclusive.items() if n != node},
+        labels.routing,
+        labels.parts,
+        notes,
+    ), None
 
 
 def classify(
@@ -551,7 +775,9 @@ def explain_runs(
             unsure[node] = UNEXPLAINED
     propagated = tuple(n for n in labels.propagated if n not in unsure)
     root = tuple(sorted({*labels.root, *routing}))
-    return NodeLabels(root, propagated, unsure, dict(sorted(routing.items())), labels.parts)
+    return NodeLabels(
+        root, propagated, unsure, dict(sorted(routing.items())), labels.parts, labels.notes
+    )
 
 
 @dataclass(frozen=True)

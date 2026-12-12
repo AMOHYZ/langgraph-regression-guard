@@ -181,7 +181,7 @@ cite the function or test that proves them.
 | Dependencies | User declares `deps=[...]`. A missing edge can reuse a stale result. LangGraph recordings with missed links are marked "unverified" and will not give a confident PASS (NOT SURE) unless `--accept-unverified-deps`. [Record your runs](https://github.com/surajjunni/replaygate/blob/edd74ef8/README.md#record-your-runs) | No declared-deps API (`src/` has no `deps=`). Serve when fingerprint and masked input match (`cassette.py:replay`). |
 | Miss rate on a synthetic test | Hidden-edge frequency 10% → false-negative rate 0.10, 50% → 0.50. "The headline benchmark is synthetic." [`docs/substack_launch.md`](https://github.com/surajjunni/replaygate/blob/edd74ef8/docs/substack_launch.md). README itself only says it measures misses via `replaygate benchmark` (no numbers). [It tells you when it might be wrong](https://github.com/surajjunni/replaygate/blob/edd74ef8/README.md#it-tells-you-when-it-might-be-wrong) | Real-PR served-node miss rate ([benchmark-speed.md](benchmark-speed.md#served-node-miss-rate-t284)): Demo #7 — 0/3 comparable, Wilson [0.000, 0.561]; LDR-81 #81 — 0/2, [0.000, 0.658]. **demo #7 + LDR-81 #81 only**; not ReplayGate's synthetic hidden-edge curve. |
 | Output per node | One verdict and impact for the declared change (`change: responder` in the sample report). No root vs propagated label found in the README. [Try it](https://github.com/surajjunni/replaygate/blob/edd74ef8/README.md#try-it) | Root vs propagated per node (`attribution.py:classify`; PR table `cli.py:_replay_markdown`). |
-| Shared state / parallel siblings | unknown | changed sibling = root, merge sink = propagated; no unsupported returned (shown on a 2-sibling fixture with a fake LLM; `tests/test_parallel_siblings.py::test_changed_sibling_is_root_and_merged_key_reader_is_propagated`) |
+| Shared state / parallel siblings | unknown | Differently named co-writers: changed sibling = root, merge sink = propagated (#279 / T281 Rule A; `tests/test_parallel_siblings.py::test_changed_sibling_is_root_and_merged_key_reader_is_propagated`). Send fan-out siblings: pair base↔head by normalised payload hash first (fan-out position only as a tie-break), never force a pair; unmatched = added/removed; root only if a single-swap fold of `operator.add` restores the base channel (`tests/test_send_siblings.py`). Credit: [capitaharlock](https://forum.langchain.com) (forum 5392/9), [BlameGraph](https://forum.langchain.com) (5392/10). |
 
 Where ReplayGate is ahead: it publishes a false-negative rate against hidden-edge frequency
 on a synthetic test (0.10 at 10% hidden edges). lgcov now publishes a **real-PR** served-node
@@ -355,7 +355,8 @@ On 31 Oct 2026, from each tool's README and, where named, its source:
   (https://github.com/surajjunni/replaygate); lgcov cells from `fingerprint.py:fingerprint`,
   `cassette.py` (`changed_nodes`, `replay`), `attribution.py:classify`, `cli.py:_replay_markdown`,
   `tests/test_cassette_command.py::test_a_loop_of_command_nodes_holding_messages_is_served`,
-  `tests/test_parallel_siblings.py::test_changed_sibling_is_root_and_merged_key_reader_is_propagated`.
+  `tests/test_parallel_siblings.py::test_changed_sibling_is_root_and_merged_key_reader_is_propagated`,
+  `tests/test_send_siblings.py` (T318 payload-first + single-swap).
 - Dec 2026 (T284 / [PR #297](https://github.com/AMOHYZ/langgraph-regression-guard/pull/297)):
   served-node miss-rate rows for Demo #7 (0/3 comparable, Wilson [0.000, 0.561]) and
   LDR-81 #81 (0/2, [0.000, 0.658]) from [benchmark-speed.md](benchmark-speed.md#served-node-miss-rate-t284)
