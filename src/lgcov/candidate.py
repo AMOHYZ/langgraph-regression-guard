@@ -31,8 +31,8 @@ _KINDS = (None, "node", "tool", "agent")
 _PROBE = {"run", "step", "node", "output", "goto", "raised"}
 _PROBE_3 = _PROBE - {"step"} | {"unit"}  # T193: a unit's position down the tree, not a step index
 _LATER = {"parts", "repeats"}  # T193: schema 3's own fields, which later PRs fill in
-# T133: optional; evaluate may still be base's reader. Accept when present, do not write yet
-# (T193 read-before-write: base evaluate rejects unknown top-level keys).
+# T133: optional on read (older candidates omit them). T318 writes `channels` so the
+# deciding job can run Send-sibling single-swap without importing the PR graph.
 _OPTIONAL = {"channels", "unsupported"}
 
 
@@ -132,8 +132,11 @@ def candidate_to_json(run: CandidateRun) -> str:
         body["parts"] = run.parts
     if run.repeats:
         body["repeats"] = [_probe_body(p, schema) for p in run.repeats]
-    # T133: do not emit `channels` / `unsupported` until base's evaluate can read `_OPTIONAL`.
-    # In-memory one-job `ci` still carries them on CandidateRun.
+    # T318: evaluate reads `_OPTIONAL`; emit so two-job Send-sibling labels match one-job.
+    if run.channels is not None:
+        body["channels"] = run.channels
+    if run.unsupported:
+        body["unsupported"] = list(run.unsupported)
     return json.dumps(body, indent=2, default=_saved) + "\n"
 
 
