@@ -2,8 +2,9 @@
 
 Recorded on langgraph 1.2.25 (cassette beside this package). Cross-version experiment
 (1.3.2 / 1.3.3) showed BaseMessage encode-form path: zero drift, 3/3 served, no root.
-Plain/role dicts with a bare ``id`` still differ under default ``key_view`` (T177);
-normalize masks them. Masking defaults are unchanged.
+Plain/role message dicts with only a derived ``id`` must match under default ``key_view``
+(same as BaseMessage). Non-message dicts (e.g. role=admin) are not coerced. Masking defaults
+unchanged.
 """
 
 from __future__ import annotations
@@ -175,8 +176,8 @@ def test_t311_uuid5_derived_message_ids_ignored_on_base_message_and_encode() -> 
     assert compared_run(base, fresh, (Call("model", "live"),), None).drifts == ()
 
 
-def test_t311_plain_role_dict_bare_id_key_view_still_sees_id() -> None:
-    """Document residual path: normalize masks bare id; default key_view does not (T177)."""
+def test_t311_plain_role_dict_bare_id_key_view_ignores_derived_id() -> None:
+    """Serve key ignores derived uuid5 ids on allowlisted plain/role message dicts (T317)."""
     id_a, id_b = _derived(_RUN_A), _derived(_RUN_B)
     role_l = {"messages": [{"role": "user", "content": "hi", "id": id_a}]}
     role_r = {"messages": [{"role": "user", "content": "hi", "id": id_b}]}
@@ -186,10 +187,10 @@ def test_t311_plain_role_dict_bare_id_key_view_still_sees_id() -> None:
     assert normalize(role_l) == normalize(role_r)
     assert normalize(plain_l) == normalize(plain_r)
 
-    assert key_view(role_l) != key_view(role_r)
-    assert _paths(key_view(role_l), key_view(role_r)) == [f"/messages/0/id: {id_a!r} vs {id_b!r}"]
-    assert key_view(plain_l) != key_view(plain_r)
-    assert _paths(key_view(plain_l), key_view(plain_r)) == [f"/messages/0/id: {id_a!r} vs {id_b!r}"]
+    assert key_view(role_l) == key_view(role_r)
+    assert key_view(plain_l) == key_view(plain_r)
+    assert _paths(key_view(role_l), key_view(role_r)) == []
+    assert _paths(key_view(plain_l), key_view(plain_r)) == []
 
     assert key_view(role_l, mask_volatile=True) == key_view(role_r, mask_volatile=True)
     assert key_view(plain_l, mask_volatile=True) == key_view(plain_r, mask_volatile=True)
@@ -202,6 +203,27 @@ def test_t311_plain_role_dict_bare_id_key_view_still_sees_id() -> None:
         "n": NodeIO(input=role_r, output={"messages": [{"role": "assistant", "content": "ok"}]})
     }
     assert diff_cassettes(base, new) == {}
+
+
+def test_t311_plain_role_dict_content_change_still_changes_key_view() -> None:
+    """Coerced message dicts must not hide real content diffs from serve matching."""
+    id_a = _derived(_RUN_A)
+    left = {"messages": [{"type": "human", "content": "hi", "id": id_a}]}
+    right = {"messages": [{"type": "human", "content": "bye", "id": id_a}]}
+    assert key_view(left) != key_view(right)
+
+
+def test_t311_non_allowlisted_message_dict_not_coerced_for_key_view() -> None:
+    """Unknown roles and dicts without content keep bare id visible in key_view (T177-style)."""
+    id_a, id_b = _derived(_RUN_A), _derived(_RUN_B)
+    admin_l = {"messages": [{"role": "admin", "content": "hi", "id": id_a}]}
+    admin_r = {"messages": [{"role": "admin", "content": "hi", "id": id_b}]}
+    assert key_view(admin_l) != key_view(admin_r)
+    assert _paths(key_view(admin_l), key_view(admin_r)) == [f"/messages/0/id: {id_a!r} vs {id_b!r}"]
+
+    no_content_l = {"messages": [{"role": "user", "id": id_a}]}
+    no_content_r = {"messages": [{"role": "user", "id": id_b}]}
+    assert key_view(no_content_l) != key_view(no_content_r)
 
 
 def test_t311_content_change_still_drifts_as_root() -> None:
