@@ -1,19 +1,19 @@
 # Why lgcov
 
-lgcov is a CI gate for LangGraph agents that a pull request can't grade itself. **Early:** it
-also names *which change did it* — which node's output changed first and which changed after
-it — from cassette replay. That node-cause claim is unvalidated beyond a
-[pilot](benchmark.md#real-prs) on one real PR (6 labelled roots) and a
-[base-against-base run](benchmark.md#aa-noise-floor) that gave the same root; synthetic scores
-are in [benchmark.md](benchmark.md). Each KPI still gets a paired test, and a judge can block
-only once it has earned that against human labels — a standard technique; ours is per node and
-per KPI, with the override loop in the repo. The gate can weigh head against base's recorded
-`samples` when the baseline was recorded with `--samples K` (T229); without them a model node
-is still inconclusive. First report in 2 minutes (L1 only, measured 27 Oct 2026). Other tools
-as of 31 Oct 2026; Kitaru and LangSmith as of 5 Nov; the tools added on 11 Nov and on 13 Nov
-as of those days; Holdout as of its README read 9 Dec 2026 (repo created 28 Nov). lgcov's
-place is the OSS node-level check that LangSmith Engine– and Braintrust Loop–authored PRs
-must pass.
+lgcov is a regression guard for LangGraph agent PRs that says which node caused a drift
+(root) vs which only inherited it (propagated). That node-cause claim is not yet proven at
+scale: [two real PRs](benchmark.md#real-prs) (scored n=1 live; #163 abstained offline), agent
+labels, and a [base-against-base run](benchmark.md#aa-noise-floor) that gave the same root as
+the earlier #163 pilot; synthetic scores are in [benchmark.md](benchmark.md). Each KPI still
+gets a paired test, and a judge can block only once it has earned that against human labels —
+a standard technique; ours is per node and per KPI, with the override loop in the repo. The
+gate can weigh head against base's recorded `samples` when the baseline was recorded with
+`--samples K`; without them a model node is still inconclusive. First report in 2 minutes
+(L1 only, measured 27 Oct 2026). Other tools as of 31 Oct 2026; Kitaru and LangSmith as of
+5 Nov; the tools added on 11 Nov and on 13 Nov as of those days; Holdout as of its README
+read 9 Dec 2026 (repo created 28 Nov); Send-sibling attribution and the A/A false-alarm
+footer as of Dec 2026. lgcov's place is the OSS node-level check that LangSmith Engine– and
+Braintrust Loop–authored PRs must pass.
 
 ## What's still open
 
@@ -49,24 +49,33 @@ nothing checked what the new prompts did to the nodes downstream.
 ## What lgcov does differently
 
 **(a) Root vs propagated drift, per node.** When a PR changes an agent, the PR comment calls a
-node root when its own code changed and it drifts on its recorded input (T162), and the nodes that
-drift only because their input did propagated. A node whose router changed is root too, when a node drifts after it (T175): the comment says `routing change at <node>`. That rule is measured on synthetic edits only. A changed model node is inconclusive in the gate; `lgcov bench --noise-repeats K` checks one against base's own spread (T211), measured on a seeded-noise fixture only. On [open_deep_research #163](benchmark.md#real-prs), `write_research_brief`
-writes the rewritten supervisor prompt into the state. lgcov named it root and
-`final_report_generation` propagated, as [the human labels](benchmark/open_deep_research-163.yaml)
-do. It also called `research_supervisor` propagated, though that subgraph holds the other
-labelled roots and is scored as one node.
-*Status: built, and a pilot on real PRs.* Root precision is 1 of 1 on that one PR, with a 95%
-Wilson interval of 0.21 to 1.00, so it proves no precision claim. Recall is capped at about
-1/5 to 1/6. The multi-root rule (T162) names no root on the saved runs: the other roots sit
-inside a subgraph that recording now holds as units (T193), and the model node stays
-inconclusive without recorded `samples` or a live noise check (T211 / T229).
-The [replay audit](validation/replay-audit.md) checks the replay this rests on, not these
-labels, and a change replay can't see can give no drift, so no root.
-`diff_cassettes` classifies by each node's recorded input, but only tests call it so far. A
-noise check, base against base on a real model (T173), gave the same root as the PR, so that
-1 of 1 can't be told apart from model noise without samples. With
-`lgcov bench --noise-repeats 3`, one later base-against-base run gave no false alarm (T232,
-[A/A at K=3](benchmark.md#aa-at-k3)): one trial, and it doesn't show the rule catches a real change.
+node root when its own code changed and it drifts on its recorded input, and the nodes that
+drift only because their input did propagated. A node whose router changed is root too, when a
+node drifts after it: the comment says `routing change at <node>`. That router rule is measured
+on synthetic edits only. A changed model node is inconclusive in the gate; `lgcov bench
+--noise-repeats K` checks one against base's own spread, measured on a seeded-noise fixture
+only. On [open_deep_research #163](benchmark.md#real-prs) **today** the offline multi-root
+fill is **abstained (precision undefined, recall 0/6)** — it names no root on the saved runs
+(model nodes need a live probe or recorded `samples`; inner subgraph roots need units in the
+baseline). An **earlier version** (first-drift pilot) named `write_research_brief` root and
+`final_report_generation` propagated, matching [the human labels](benchmark/open_deep_research-163.yaml)
+on that run, and also called `research_supervisor` propagated though that subgraph holds the
+other labelled roots. On [local-deep-researcher #81](benchmark.md#real-prs) the scored
+with-search After is root precision/recall **1.00 (3 of 3; 0.44–1.00)** (scored n=1; labels:
+3-agent panel, not human-reviewed); earlier version root recall was 1/3.
+*Status: built; two real PRs, not proven at scale.* The [replay audit](validation/replay-audit.md)
+checks the replay this rests on, not these labels, and a change replay can't see can give no
+drift, so no root. `diff_cassettes` classifies by each node's recorded input, but only tests
+call it so far. A noise check, base against base on a real model, gave the same root as the
+earlier #163 pilot, so that 1 of 1 can't be told apart from model noise without samples. With
+`lgcov bench --noise-repeats 3`, one later base-against-base run gave no false alarm
+([A/A at K=3](benchmark.md#aa-at-k3)): one trial, and it doesn't show the rule catches a real
+change. The PR comment prints an A/A false-alarm line under the gate table (built; v0 shows
+**not measured** — the rate itself is unmeasured). Cassettes recorded on LangGraph 1.2.25
+replay with 0 drift on 1.3.2 and 1.3.3 (built; see README known replay limits).
+**Planned:** provider-side Gemini Search grounding on the bench — refuse with
+`Unsupported(..., "provider_grounding")` first (B now), hashes-and-replay later (A); design
+stamped, nothing built yet ([design note](design/t310-gemini-grounding.md)).
 Reenact records each LangGraph node boundary in its trajectory and shows them to its judges,
 but it gates per scenario, at the first call that diverges from the recording; lgcov's rule is the same
 first-divergence idea, labelled per graph node. EvalView names a root tool call.
@@ -77,16 +86,17 @@ inherits upstream, on one version, with no base-against-PR run and no CI step.
 [trajectory-causal-attribution](https://pypi.org/project/trajectory-causal-attribution/)
 ablates recorded trajectory steps one at a time to find the culprit step, not a graph node.
 None of the tools below labels graph nodes root or propagated between base and PR.
-A plain baseline does as well: on single-node edits in the [synthetic
-benchmark](benchmark.md#synthetic), naming the node the diff edited matches or beats lgcov's
-root (recall 1.00 against 0.85, precision 0.35 against 0.45). With router and fan-out edits
-counted, lgcov's recall is 0.90 against the diff's 1.00. Per node its root precision is 0.57,
-the same as by case.
+A plain baseline does as well on some axes: on single-node edits in the [synthetic
+benchmark](benchmark.md#synthetic), the edited node from the diff ties lgcov on recall
+(**1.00 (20 of 20)** each) and trails on precision (**0.35 (20 of 57)** against lgcov's
+**0.45 (20 of 44)**); first divergence recall is **0.85 (17 of 20)**. On all edits, lgcov
+root recall is **1.00 (31 of 31)** against the diff's **1.00 (31 of 31)**; per node, root
+precision is **0.56 (31 of 55)** (one vote per edit: **0.57 (12 of 21)**).
 
 **(e) Calibration that lives in the repo.** A reviewer's override is a label versioned in
 git, and the next PR re-estimates the judge's κ, TPR and TNR from those labels and moves
 the judge between advising and blocking. No hosted service.
-*Status: built (T102, [PR #33](https://github.com/AMOHYZ/langgraph-regression-guard/pull/33)):
+*Status: built ([PR #33](https://github.com/AMOHYZ/langgraph-regression-guard/pull/33)):
 `lgcov review override` saves a label, the judge's band moves on the next PR, and saved
 cases re-judge the judge.* Partial: Kitaru also calibrates evaluators from human judgments,
 on a Kitaru server you run, and the tools under (c) calibrate from labels too. The loop as
@@ -101,7 +111,7 @@ calibrates judges and gates on Inspect AI; it does not claim this in-repo overri
 A KPI's judge may block a PR only once the lower bounds of the 95% intervals of its TPR and
 TNR against human labels both clear 0.80. Below that it flags or advises: the PR comment shows
 its band, and `lgcov calibrate` prints how many labels it needs to pin κ within ±0.10.
-*Status: built (T063, [PR #32](https://github.com/AMOHYZ/langgraph-regression-guard/pull/32)):
+*Status: built ([PR #32](https://github.com/AMOHYZ/langgraph-regression-guard/pull/32)):
 `lgcov calibrate` gives TPR and TNR with Wilson intervals, and a judge's band follows their
 lower bounds.* Standard technique, not a differentiator: graphtrace reports Cohen's kappa per
 criterion and judgegate gives kappa with confidence intervals, evalgate-ci reports TPR and
@@ -157,7 +167,7 @@ recording is served from the cassette, so changed nodes run live, and so do node
 changed in a part the mask leaves in. A change only to a masked value, such as a message's id
 or usage, doesn't re-run the nodes below it, so they can be served stale
 ([known replay limits](../README.md#known-replay-limits)). A comment, a reformat or an edit to a
-node function's own docstring isn't a change (T212). A docstring something could read still
+node function's own docstring isn't a change. A docstring something could read still
 is: a decorated function's, a `ToolNode` tool's, a helper's.
 *Status: built ([PR #18](https://github.com/AMOHYZ/langgraph-regression-guard/pull/18));
 measured on the demo in [benchmark-speed.md](benchmark-speed.md).* Not novel: Reenact, graphtrace,
@@ -181,7 +191,7 @@ cite the function or test that proves them.
 | Dependencies | User declares `deps=[...]`. A missing edge can reuse a stale result. LangGraph recordings with missed links are marked "unverified" and will not give a confident PASS (NOT SURE) unless `--accept-unverified-deps`. [Record your runs](https://github.com/surajjunni/replaygate/blob/edd74ef8/README.md#record-your-runs) | No declared-deps API (`src/` has no `deps=`). Serve when fingerprint and masked input match (`cassette.py:replay`). |
 | Miss rate on a synthetic test | Hidden-edge frequency 10% → false-negative rate 0.10, 50% → 0.50. "The headline benchmark is synthetic." [`docs/substack_launch.md`](https://github.com/surajjunni/replaygate/blob/edd74ef8/docs/substack_launch.md). README itself only says it measures misses via `replaygate benchmark` (no numbers). [It tells you when it might be wrong](https://github.com/surajjunni/replaygate/blob/edd74ef8/README.md#it-tells-you-when-it-might-be-wrong) | Real-PR served-node miss rate ([benchmark-speed.md](benchmark-speed.md#served-node-miss-rate-t284)): Demo #7 — 0/3 comparable, Wilson [0.000, 0.561]; LDR-81 #81 — 0/2, [0.000, 0.658]. **demo #7 + LDR-81 #81 only**; not ReplayGate's synthetic hidden-edge curve. |
 | Output per node | One verdict and impact for the declared change (`change: responder` in the sample report). No root vs propagated label found in the README. [Try it](https://github.com/surajjunni/replaygate/blob/edd74ef8/README.md#try-it) | Root vs propagated per node (`attribution.py:classify`; PR table `cli.py:_replay_markdown`). |
-| Shared state / parallel siblings | unknown | Differently named co-writers: changed sibling = root, merge sink = propagated (#279 / T281 Rule A; `tests/test_parallel_siblings.py::test_changed_sibling_is_root_and_merged_key_reader_is_propagated`). Send fan-out siblings: pair base↔head by normalised payload hash first (fan-out position only as a tie-break), never force a pair; unmatched = added/removed; root only if a single-swap fold of `operator.add` restores the base channel (`tests/test_send_siblings.py`). Credit: [capitaharlock](https://forum.langchain.com) (forum 5392/9), [BlameGraph](https://forum.langchain.com) (5392/10). |
+| Shared state / parallel siblings | unknown | Differently named co-writers: changed sibling = root, merge sink = propagated ([PR #279](https://github.com/AMOHYZ/langgraph-regression-guard/pull/279) Rule A; `tests/test_parallel_siblings.py::test_changed_sibling_is_root_and_merged_key_reader_is_propagated`). Send fan-out siblings (**on main**): pair base↔head by normalised payload hash first (fan-out position only as a tie-break), never force a pair; unmatched = added/removed; root only if a single-swap fold of `operator.add` restores the base channel (`tests/test_send_siblings.py`, [PR #313](https://github.com/AMOHYZ/langgraph-regression-guard/pull/313)). Credit: [capitaharlock](https://forum.langchain.com) (forum 5392/9), [BlameGraph](https://forum.langchain.com) (5392/10). |
 
 Where ReplayGate is ahead: it publishes a false-negative rate against hidden-edge frequency
 on a synthetic test (0.10 at 10% hidden edges). lgcov now publishes a **real-PR** served-node
@@ -298,24 +308,27 @@ Added on 13 Nov 2026, from a research memo's reads of that day (not re-read here
   tool whose code changed runs live, and the tools-node container still runs live. A
   crash inside a subgraph names the inner node (`sub.inner`).
 - Tell an added node from a newly reached one without a trusted baseline `graph`: when the
-  recording isn't stale (T243), ci reads base's node names and a node only the PR ran is root
-  if base's graph doesn't have it, propagated if it does (T238). A recording with no `graph`
+  recording isn't stale, ci reads base's node names and a node only the PR ran is root
+  if base's graph doesn't have it, propagated if it does. A recording with no `graph`
   or a stale one still leaves that case inconclusive.
 - Name a model node as root without samples: a probe with the network blocked can't run it, so
-  it is inconclusive unless the baseline holds `samples` (T229) or `lgcov bench --noise-repeats
-  K` (T211) shows drift above base's spread. Both miss a shift smaller than the spread.
+  it is inconclusive unless the baseline holds `samples` or `lgcov bench --noise-repeats
+  K` shows drift above base's spread. Both miss a shift smaller than the spread.
 - See a change that reaches a node only through a message's id, usage or other metadata, or a
   `Store` read, or replay a graph with a checkpointer or an `interrupt`:
   [known replay limits](../README.md#known-replay-limits).
 - See a router edit when the cassette was recorded before routers were fingerprinted: re-record
-  first. Labels name a changed router only when the route differed (T221).
+  first. Labels name a changed router only when the route differed.
 - Tell root drift from model noise without recorded samples: a base-against-base run on a real
-  model (T173) gave the same root as #163. With `samples` on the baseline the gate applies the
-  noise rule (T229); without them it does not. `lgcov bench --noise-repeats` gave no false
-  alarm on one real-model A/A at K=3 (T232): one trial, and no run has tested it on a real change.
+  model gave the same root as the earlier #163 pilot. With `samples` on the baseline the gate
+  applies the noise rule; without them it does not. `lgcov bench --noise-repeats` gave no false
+  alarm on one real-model A/A at K=3: one trial, and no run has tested it on a real change.
 - Judge a real PR: the judge gate is built, but no judge has run on one yet.
 - See a node function that is also passed to `bind_tools`: its docstring is the tool's
-  description, and an edit to it leaves the node served (T212). `--live` runs it.
+  description, and an edit to it leaves the node served. `--live` runs it.
+- Replay provider-side Gemini Search grounding on the bench: **planned** (B now =
+  `Unsupported(..., "provider_grounding")`; A later = hashes-and-replay). Design stamped;
+  nothing built yet ([design note](design/t310-gemini-grounding.md)).
 
 ## How this was checked
 
@@ -356,12 +369,13 @@ On 31 Oct 2026, from each tool's README and, where named, its source:
   `cassette.py` (`changed_nodes`, `replay`), `attribution.py:classify`, `cli.py:_replay_markdown`,
   `tests/test_cassette_command.py::test_a_loop_of_command_nodes_holding_messages_is_served`,
   `tests/test_parallel_siblings.py::test_changed_sibling_is_root_and_merged_key_reader_is_propagated`,
-  `tests/test_send_siblings.py` (T318 payload-first + single-swap).
-- Dec 2026 (T284 / [PR #297](https://github.com/AMOHYZ/langgraph-regression-guard/pull/297)):
+  `tests/test_send_siblings.py` (payload-first pairing + single-swap root; on main via
+  [PR #313](https://github.com/AMOHYZ/langgraph-regression-guard/pull/313)).
+- Dec 2026 ([PR #297](https://github.com/AMOHYZ/langgraph-regression-guard/pull/297)):
   served-node miss-rate rows for Demo #7 (0/3 comparable, Wilson [0.000, 0.561]) and
   LDR-81 #81 (0/2, [0.000, 0.658]) from [benchmark-speed.md](benchmark-speed.md#served-node-miss-rate-t284)
   and `lgcov bench --miss-rate` / `miss_rate.py` — **demo #7 + LDR-81 #81 only**; not
-  ReplayGate's synthetic hidden-edge FN curve. T121 synthetic numbers in
+  ReplayGate's synthetic hidden-edge FN curve. Synthetic numbers in
   [benchmark.md](benchmark.md) still score root precision/recall of named nodes.
 - 9 Dec 2026: Holdout README at https://github.com/bhaskarjha-dev/Holdout (created 28 Nov);
   facts cited above only. Weekly landscape / competitive canvases of 4 Dec 2026 pointed to

@@ -1,10 +1,9 @@
 # langgraph-regression-guard
 
-lgcov is a CI gate for LangGraph agents that a pull request can't grade itself. **Early:** it
-also names *which change did it* — which node's output changed first and which changed after
-it — from cassette replay. Each KPI in your taxonomy gets a paired test, and a judge can block
-only once it has earned that against human labels. A GitHub Action; first report in 2 minutes.
-What has been measured (one real PR pilot, synthetic tables): [docs/benchmark.md](docs/benchmark.md).
+lgcov is a regression guard for LangGraph agent PRs that says which node caused a drift
+(root) vs which only inherited it (propagated). A GitHub Action; first report in about
+2 minutes. Full tables: [docs/benchmark.md](docs/benchmark.md). How it compares:
+[docs/why-us.md](docs/why-us.md).
 
 [![PyPI](https://img.shields.io/pypi/v/lgcov)](https://pypi.org/project/lgcov/)
 [![Python](https://img.shields.io/pypi/pyversions/lgcov)](https://pypi.org/project/lgcov/)
@@ -15,17 +14,41 @@ What has been measured (one real PR pilot, synthetic tables): [docs/benchmark.md
 pip install lgcov
 ```
 
-Change one prompt in the demo agent, and `lgcov replay` answers with the node whose output
-changed and the ones it left alone:
+<!-- GIF: docs/demo.gif -->
+PR comment on the [demo PR (closed)](https://github.com/AMOHYZ/langgraph-regression-guard/pull/7).
 
-| node | drift | runs |
+### Real-PR evidence
+
+Numbers from [docs/benchmark.md](docs/benchmark.md). Do not treat small n as a precision
+guarantee.
+
+| PR | root precision | root recall | n / labels |
+|---|---|---|---|
+| [local-deep-researcher#81](https://github.com/langchain-ai/local-deep-researcher/pull/81) | 1.00 (3 of 3; 0.44–1.00) | 1.00 (3 of 3; 0.44–1.00) | scored n=1; labels: 3-agent panel, not human-reviewed |
+| [open_deep_research#163](https://github.com/langchain-ai/open_deep_research/pull/163) | abstained (precision undefined) | recall 0/6 | offline multi-root fill today |
+
+Footnotes: #81 earlier version: root recall 1/3. #163 earlier version (first-drift pilot):
+root precision 1.00 on 1/1, root recall 0.17 on 1/6. Full cost and miss tables stay in
+[docs/benchmark.md](docs/benchmark.md).
+
+### Cost per accepted outcome
+
+| PR | $ per PR checked | $ per correct root label |
 |---|---|---|
-| `respond` | root | 2/2 |
+| local-deep-researcher#81 | $0 (local model; compute not priced) | $0 (local model; compute not priced) |
+| open_deep_research#163 | ~$0.16 (estimate) | n/a (0 correct roots) |
 
-Unchanged: `classify`, `lookup_order`
+Source: cost per accepted outcome under [Cost per run](docs/benchmark.md#cost-per-run)
+in docs/benchmark.md (gemini row omitted here; still in that file).
 
-That is the [quickstart](#quickstart) below: five commands, offline, about 2 minutes. In CI
-the same table lands in a PR comment: [use in your repo](#use-in-your-repo).
+### Verdict
+
+Not yet proven at scale: n=2 real PRs, agent labels. Changes with 5+ real PRs labelled by
+humans and one outside team running it.
+
+Offline demo (same idea): change one prompt, and `lgcov replay` names the node whose
+output changed and the ones it left alone — [quickstart](#quickstart) below (~2 minutes).
+In CI the table lands in a PR comment: [use in your repo](#use-in-your-repo).
 
 ## The problem
 
@@ -55,7 +78,7 @@ Three layers, one per level of confidence:
 
 How this compares with Reenact, graphtrace, EvalView, AgentAssay, statgate, Kitaru and
 LangSmith, and what is built today: [docs/why-us.md](docs/why-us.md). What has been measured
-so far, one real PR, and what lgcov missed: [docs/benchmark.md](docs/benchmark.md).
+so far: [docs/benchmark.md](docs/benchmark.md).
 
 ## Install
 
@@ -186,7 +209,7 @@ served, which rules out the first two.
   accepted, since these change on every model call. `mask_volatile_in_key` adds `id` values,
   UUIDs and date-times to the list. [Row 5a](docs/validation/replay-audit.md#matrix).
 - **Reads from a LangGraph `Store`, `config` or `runtime` aren't in the key.** When the compiled
-  graph has a `store`, serve returns `unsupported` instead of silent stale (T133). Replay still
+  graph has a `store`, serve returns `unsupported` instead of silent stale. Replay still
   passes no `config` or runtime context of its own. [Row 7d](docs/validation/replay-audit.md#matrix)
   and [how a step is matched](docs/validation/replay-audit.md#how-a-step-is-matched).
 - **A change only to an `id`, UUID or date-time is named one node late.** The comparison still
@@ -216,7 +239,7 @@ it the node reads `no drift detected above noise (K=n)`, which doesn't clear it.
 fixed seed: root if probe output differs from base beyond the A/A noise floor on the same
 inputs; propagated if probe on head-inputs matches base behaviour; still inconclusive if
 probe noise ≥ the drift. For now its rows are
-three demo fixtures in `tests/fixtures/bench/`; a pilot on one real PR has its own section
+three demo fixtures in `tests/fixtures/bench/`; real-PR rows have their own section
 in [docs/benchmark.md](docs/benchmark.md#real-prs). A miss on a
 hard case (Send fan-out, loop) is listed as a known gap, never hidden. The demo
 bench's subgraph row can miss inner nodes because that harness records without units;
@@ -249,7 +272,7 @@ lgcov record --inputs cases.json
 - **`--limit N`** imports at most N examples, and **`--split NAME`** imports only that
   split.
 - **Without the key**, it imports nothing and exits 2.
-- **`--traces`** (T198) imports recent root runs instead of a dataset:  
+- **`--traces`** imports recent root runs instead of a dataset:  
   `lgcov import langsmith --traces --limit 3 --out .lgcov-langsmith-traces/cases.json`  
   (that folder is gitignored). Optional `--project` filters by LangSmith project/session.
 
@@ -314,7 +337,7 @@ jobs:
   stop: [docs/trust-boundary.md](docs/trust-boundary.md).
 - **`fail-on` default is `root-drift`:** any behaviour change that names a root fails the check.
   That is intentional: the default gates on drift, not on measured harm. `any-drift` also fails
-  on propagated nodes. `never` never fails on drift. **`harmed-root` (T262)** fails only when a
+  on propagated nodes. `never` never fails on drift. **`harmed-root`** fails only when a
   root is *harmed* by lgcov's own KPIs or code checks that **observe** that root's output or
   something downstream (a blocking KPI BLOCKs, or an observing code check newly fails). Roots
   no observing check covers are *unmeasured*: `needs_human`, never a pass — including when only
@@ -642,7 +665,7 @@ gate:                          # lgcov.yaml; these are the defaults
   margin: 0.05                 # δ; a KPI's own `margin:` in taxonomy.yaml wins
   advisory_kpis: []            # or blocking_kpis: [...]; by default every KPI blocks
   inconclusive_blocks: false   # true: INCONCLUSIVE exits 1, like --fail-on-inconclusive
-  uncalibrated: advisory       # a model judge with no labels; or flag (T063)
+  uncalibrated: advisory       # a model judge with no labels; or flag
 ```
 
 Per node and slice. The report never gives only a mean: after the KPI table it has one table
@@ -785,7 +808,7 @@ uv run python -m lgcov.docs_lint      # docs/banned-phrases.txt and the tagline;
 
 - Sequential stopping (mSPRT) for the KPI gate.
 - Case pools: optimiser and gate folders with `lgcov pools check` and `lineage.json`
-  ([docs/pools.md](docs/pools.md)). Audit pool still planned (T138).
+  ([docs/pools.md](docs/pools.md)). Audit pool still planned.
 - Eval pools as an input alongside the baseline cassettes.
 - An adoption path for each change: eligible → human approval → baseline update → merge →
   deploy.
