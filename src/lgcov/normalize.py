@@ -12,8 +12,9 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, is_dataclass, replace
+from typing import Any, cast
 
-from langchain_core.messages import BaseMessage, messages_from_dict
+from langchain_core.messages import BaseMessage, convert_to_messages, messages_from_dict
 
 from lgcov.fingerprint import _secret
 from lgcov.messages import fields, key_fields
@@ -64,6 +65,8 @@ VOLATILE_ID_KEYS = frozenset(
 )
 # T165: a message's tool calls. Their args are the tool's own data, so an `id` there is real.
 _TOOL_CALLS = frozenset({"tool_calls", "invalid_tool_calls"})
+# T317: OpenAI-style roles and flat LC message types eligible for key_view coercion only.
+_MESSAGE_KINDS = frozenset({"human", "user", "ai", "assistant", "system", "tool"})
 
 
 @dataclass(frozen=True)
@@ -98,6 +101,23 @@ def _encoded_message(value: dict[object, object]) -> BaseMessage | None:
     return None
 
 
+def _message_shaped(value: dict[object, object]) -> BaseMessage | None:
+    """A chat message dict for serve matching, or None when coercion would be too broad."""
+    if value.get("type") == "tool_call" or "content" not in value:
+        return None
+    role = value.get("role")
+    kind = value.get("type")
+    if not (
+        (isinstance(role, str) and role in _MESSAGE_KINDS)
+        or (isinstance(kind, str) and kind in _MESSAGE_KINDS)
+    ):
+        return None
+    try:
+        return convert_to_messages([cast(dict[str, Any], value)])[0]
+    except (NotImplementedError, ValueError):
+        return None
+
+
 def _norm(
     value: object,
     path: tuple[str, ...],
@@ -113,6 +133,10 @@ def _norm(
         encoded = _encoded_message(value)
         if encoded is not None:
             value = encoded
+        elif mask.read is key_fields:
+            shaped = _message_shaped(value)
+            if shaped is not None:
+                value = shaped
     in_message = isinstance(value, BaseMessage)
     if isinstance(value, BaseMessage):
         value = mask.read(value)

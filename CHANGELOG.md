@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **T317 key_view message dicts.** Default serve matching now coerces allowlisted plain/role
+  message dicts (`content` plus `role` or `type` in human, user, ai, assistant, system, tool)
+  through the same `key_fields` path as `BaseMessage`, so LangGraph 1.3 run-derived message ids
+  no longer miss the cache on that shape. Compare/normalize is unchanged; unknown roles and
+  dicts without `content` still expose bare `id` in the key (T177).
 - **T323 `add_messages` single-swap.** Send siblings on an `add_messages` channel fold with
   langgraph's reducer (same id replaces, new id appends) in base fan-out order. The worker is
   root only when swapping one sibling's head write back to its base write restores that fold,
