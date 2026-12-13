@@ -2,12 +2,20 @@
 
 ## Unreleased
 
+- **T323 `add_messages` single-swap.** Send siblings on an `add_messages` channel fold with
+  langgraph's reducer (same id replaces, new id appends) in base fan-out order. The worker is
+  root only when swapping one sibling's head write back to its base write restores that fold,
+  compared by message id, type, content, and tool_calls. Otherwise the worker is changed, not
+  root. Before the fold, refuse with `unsupported`: `add_messages_id_collision` (two siblings
+  write the same message id), `add_messages_remove` (`RemoveMessage` / `REMOVE_ALL_MESSAGES`),
+  `add_messages_missing_id` (a message still has no id; lgcov does not invent one).
+  `add_messages_swap` is retired. Custom reducers stay unsupported. Pairing is unchanged.
 - **T318 Send-sibling attribution.** Same-name Send fan-out workers on an `operator.add`
   reducer pair base↔head by normalised payload hash (fan-out position only as a tie-break);
   unmatched siblings are added/removed, never root; the worker is root only when a single-swap
-  fold restores the base channel. Custom reducers and `add_messages` refuse with
-  `unsupported`. Occurrence visit-count mismatches still clear labels except for those Send
-  workers. Builds on #279 Rule A. Credit: capitaharlock (forum 5392/9), BlameGraph (5392/10).
+  fold restores the base channel. Custom reducers refuse with `unsupported`. Occurrence
+  visit-count mismatches still clear labels except for those Send workers. Builds on #279
+  Rule A. Credit: capitaharlock (forum 5392/9), BlameGraph (5392/10).
 - **Floating tag `@v0`.** Now points at **0.7.0** (was 0.6.0). Consumers on `uses: AMOHYZ/langgraph-regression-guard@v0` move from 0.6.0 → 0.7.0.
 - **Lock bump.** `uv.lock` resolves langgraph **1.2.25** and langchain-core **1.9.0**
   (was 1.2.16 / 1.6.13). `pyproject.toml` lower bounds unchanged. Demo #7 serve counts

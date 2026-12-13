@@ -25,7 +25,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from statistics import fmean
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, cast
 
 from lgcov.miss_rate import MissRate
 from lgcov.miss_rate import render as render_miss_rates
@@ -499,10 +499,12 @@ class SendSiblingPairing:
     proven: tuple[str, ...]  # base-side short hashes that pass single-swap
     note: str
     channel_drifted: bool = False
+    # T323: set when add_messages single-swap is unsafe (checked before the real fold).
+    block_reason: str | None = None
+    block_pattern: str | None = None
 
 
 _ADD_FP = "BinaryOperatorAggregate:_operator:add"
-_ADD_MESSAGES_REASON = "add_messages id merge not yet supported for single-swap"
 
 
 def payload_hash(value: object) -> str:
@@ -587,12 +589,173 @@ def _fold_add(writes: Sequence[object]) -> object:
     return acc
 
 
+def _write_items(write: object) -> list[object]:
+    """Messages in one sibling write. Does not assign ids."""
+    from langchain_core.messages import BaseMessage
+
+    if isinstance(write, (str, bytes, BaseMessage)):
+        return [write]
+    if isinstance(write, Mapping):
+        return [write]
+    if isinstance(write, Sequence):
+        return list(write)
+    return [write]
+
+
+def _present_id(mid: object) -> str | None:
+    """A usable message id. ``None`` and blank count as missing.
+
+    LangGraph's ``ensure_message_ids`` stamps ``id=None`` before the write is recorded
+    and leaves ``id=""`` (``keep_empty`` on ``add_messages``). Blank is still no id.
+    """
+    if isinstance(mid, str) and mid != "":
+        return mid
+    return None
+
+
+def _id_and_remove(item: object) -> tuple[str | None, bool]:
+    """`(id, is_remove)` for a write item. ``None`` id means the message has none.
+
+    Does not call ``add_messages``: that reducer would assign a uuid and hide a missing id.
+    """
+    from langchain_core.messages import BaseMessage, RemoveMessage
+    from langgraph.graph.message import REMOVE_ALL_MESSAGES
+
+    from lgcov.normalize import _encoded_message
+
+    if isinstance(item, BaseMessage):
+        remove = isinstance(item, RemoveMessage) or item.id == REMOVE_ALL_MESSAGES
+        return _present_id(item.id), remove
+    if isinstance(item, dict):
+        encoded = _encoded_message(cast(dict[object, object], item))
+        if encoded is not None:
+            remove = isinstance(encoded, RemoveMessage) or encoded.id == REMOVE_ALL_MESSAGES
+            return _present_id(encoded.id), remove
+        raw = item.get("id")
+        kind = item.get("type", item.get("role"))
+        remove = kind in ("remove", "RemoveMessage") or raw == REMOVE_ALL_MESSAGES
+        return _present_id(raw), remove
+    return None, False
+
+
+# visit index, sibling hash, message index, id, is_remove
+_Peek = tuple[int, str, int, str | None, bool]
+
+
+def _side_messages(writes: Sequence[tuple[str, object]]) -> list[_Peek]:
+    rows: list[_Peek] = []
+    for index, (sib, write) in enumerate(writes):
+        for msg_i, item in enumerate(_write_items(write)):
+            mid, remove = _id_and_remove(item)
+            rows.append((index, sib, msg_i, mid, remove))
+    return rows
+
+
+def _collision(rows: Sequence[_Peek]) -> tuple[str, str] | None:
+    owners: dict[str, tuple[int, str]] = {}
+    for index, sib, _msg_i, mid, remove in rows:
+        if remove or not isinstance(mid, str):
+            continue
+        prev = owners.get(mid)
+        if prev is not None and prev[0] != index:
+            left, right = sorted((prev[1], sib))
+            return (
+                f"siblings {left},{right} both write message id {mid}",
+                "add_messages_id_collision",
+            )
+        owners[mid] = (index, sib)
+    return None
+
+
+def _remove_hit(rows: Sequence[_Peek]) -> tuple[str, str] | None:
+    for _index, sib, _msg_i, _mid, remove in rows:
+        if remove:
+            return (
+                f"sibling {sib} writes RemoveMessage/REMOVE_ALL_MESSAGES",
+                "add_messages_remove",
+            )
+    return None
+
+
+def _missing_hit(rows: Sequence[_Peek]) -> tuple[str, str] | None:
+    for _index, sib, msg_i, mid, remove in rows:
+        if mid is None and not remove:
+            return (f"sibling {sib} message {msg_i} has no id", "add_messages_missing_id")
+    return None
+
+
+def _add_messages_block(
+    base_w: Sequence[tuple[str, object]], head_w: Sequence[tuple[str, object]]
+) -> tuple[str, str] | None:
+    """Collision, then remove, then missing id.
+
+    Each side is checked on its own: the same id on base and head is a normal replace.
+    """
+    sides = (_side_messages(base_w), _side_messages(head_w))
+    for rows in sides:
+        hit = _collision(rows)
+        if hit is not None:
+            return hit
+    for rows in sides:
+        hit = _remove_hit(rows)
+        if hit is not None:
+            return hit
+    for rows in sides:
+        hit = _missing_hit(rows)
+        if hit is not None:
+            return hit
+    return None
+
+
+def _message_fold_key(message: object) -> tuple[object, ...]:
+    """`(id, type, content, tool_calls)` for one folded message.
+
+    ``fields`` is the T300/T311 compare view (tool-call ids dropped). The message id is kept.
+    """
+    from langchain_core.messages import BaseMessage
+
+    from lgcov.messages import fields
+
+    if not isinstance(message, BaseMessage):
+        return (None, type(message).__name__, message, ())
+    body = fields(message)
+    calls = body.get("tool_calls", [])
+    frozen: tuple[tuple[object, object], ...] = ()
+    if isinstance(calls, list):
+        frozen = tuple(
+            (call.get("name"), call.get("args")) for call in calls if isinstance(call, dict)
+        )
+    return (message.id, body.get("type"), body.get("content"), frozen)
+
+
+def _fold_add_messages(writes: Sequence[object]) -> tuple[tuple[object, ...], ...]:
+    """Fold with real ``add_messages`` (same id replaces, new id appends).
+
+    Call only after ``_add_messages_block``: the reducer assigns a uuid to an id-less message.
+    """
+    import copy
+
+    from langchain_core.messages import BaseMessage
+    from langgraph.graph.message import Messages, add_messages
+
+    acc: list[BaseMessage] = []
+    for write in writes:
+        nxt = add_messages(cast(Messages, acc), cast(Messages, copy.deepcopy(write)))
+        if isinstance(nxt, BaseMessage):
+            acc = [nxt]
+        elif isinstance(nxt, list):
+            acc = [item for item in nxt if isinstance(item, BaseMessage)]
+        else:
+            acc = []
+    return tuple(_message_fold_key(message) for message in acc)
+
+
 def pair_send_siblings(
     base_steps: Sequence[_SendStep],
     head_steps: Sequence[_SendStep],
     channels: Mapping[str, str] | None,
 ) -> SendSiblingPairing | None:
-    """Pair one Send fan-out worker on an operator.add key, or None when not applicable."""
+    """Pair one Send fan-out worker on a reducer key, or None when not applicable."""
     if not channels:
         return None
     targets = send_targets(base_steps) | send_targets(head_steps)
@@ -613,6 +776,12 @@ def pair_send_siblings(
             removed = tuple(base_w[i][0] for i in removed_ix)
             proven: list[str] = []
             drifted = False
+            block_reason: str | None = None
+            block_pattern: str | None = None
+            if kind == "add_messages":
+                blocked = _add_messages_block(base_w, head_w)
+                if blocked is not None:
+                    block_reason, block_pattern = blocked
             if kind == "add" and not added and not removed and paired_ix:
                 base_fold = _fold_add([w for _, w in base_w])
                 head_slots = [head_w[hi][1] for _, hi in sorted(paired_ix, key=lambda p: p[0])]
@@ -624,6 +793,24 @@ def pair_send_siblings(
                             trial[bi] = base_w[bi][1]
                             if _fold_add(trial) == base_fold:
                                 proven.append(base_w[bi][0])
+            elif (
+                kind == "add_messages"
+                and block_reason is None
+                and not added
+                and not removed
+                and paired_ix
+            ):
+                # Base fan-out order (paired by payload, slotted by base index). Never sort by hash.
+                base_fold = _fold_add_messages([w for _, w in base_w])
+                head_slots = [head_w[hi][1] for _, hi in sorted(paired_ix, key=lambda p: p[0])]
+                if len(head_slots) == len(base_w):
+                    drifted = _fold_add_messages(head_slots) != base_fold
+                    if drifted:
+                        for bi, _hi in paired_ix:
+                            trial = list(head_slots)
+                            trial[bi] = base_w[bi][1]
+                            if _fold_add_messages(trial) == base_fold:
+                                proven.append(base_w[bi][0])
             note = (
                 f"paired [{', '.join(f'{a}/{b}' for a, b in paired)}]; "
                 f"removed [{', '.join(removed)}]; "
@@ -631,7 +818,16 @@ def pair_send_siblings(
                 f"proven [{', '.join(proven)}]"
             )
             return SendSiblingPairing(
-                node, key, paired, added, removed, tuple(proven), note, drifted
+                node,
+                key,
+                paired,
+                added,
+                removed,
+                tuple(proven),
+                note,
+                drifted,
+                block_reason,
+                block_pattern,
             )
     return None
 
@@ -642,7 +838,11 @@ def apply_send_sibling_labels(
     head_steps: Sequence[_SendStep],
     channels: Mapping[str, str] | None,
 ) -> tuple[NodeLabels, Any]:
-    """T318: label a Send fan-out worker by single-swap on operator.add, or unsupported.
+    """T318/T323: label a Send fan-out worker by single-swap, or unsupported.
+
+    ``operator.add`` folds with ``+``. ``add_messages`` folds with langgraph's reducer
+    after collision / remove / missing-id checks. Custom reducers stay unsupported.
+    ``add_messages_swap`` is retired.
 
     Second value is `Unsupported | None` (lazy import avoids a cycle with that module).
     """
@@ -653,8 +853,8 @@ def apply_send_sibling_labels(
         return labels, None
     kind = _reducer_kind(channels.get(pairing.key, ""))
     empty = NodeLabels((), (), {}, dict(labels.routing), dict(labels.parts))
-    if kind == "add_messages":
-        return empty, Unsupported(_ADD_MESSAGES_REASON, "add_messages_swap")
+    if pairing.block_pattern is not None and pairing.block_reason is not None:
+        return empty, Unsupported(pairing.block_reason, pairing.block_pattern)
     if kind == "custom":
         return empty, Unsupported(
             f"custom reducer on channel {pairing.key!r} is not supported for single-swap "
