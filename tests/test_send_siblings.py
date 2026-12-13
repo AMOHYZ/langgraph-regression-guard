@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 import fixtures.send_siblings as sib
 from fixtures.replay_audit import loop
-from fixtures.send_siblings import build, build_custom_reducer
+from fixtures.send_siblings import build, build_add_messages, build_custom_reducer
 
 from lgcov.attribution import NodeLabels, pair_send_siblings, payload_hash
 from lgcov.cassette import Cassette, Step, probe_nodes, record, replay_run
@@ -21,6 +21,8 @@ SEED: dict[str, object] = {}
 def _reset() -> None:
     sib.WORKER_TAGS.clear()
     sib.WORKER_EXTRA = 0
+    sib.MESSAGE_IDS.clear()
+    sib.REMOVE_TASKS.clear()
 
 
 def _label(
@@ -29,6 +31,8 @@ def _label(
     tags: dict[str, str] | None = None,
     order: Sequence[str] | None = None,
     head_names: Sequence[str] | None = None,
+    message_ids: dict[str, str | None] | None = None,
+    remove_tasks: Sequence[str] = (),
     graph_fn: object = build,
 ) -> tuple[Cassette, NodeLabels, Unsupported | None, list[Step]]:
     _reset()
@@ -37,6 +41,10 @@ def _label(
         base = record(base_g, dict(SEED))
         if tags:
             sib.WORKER_TAGS.update(tags)
+        if message_ids is not None:
+            sib.MESSAGE_IDS.update(message_ids)
+        if remove_tasks:
+            sib.REMOVE_TASKS.update(remove_tasks)
         head_n = head_names if head_names is not None else names
         head = (
             build(head_n, order=order) if graph_fn is build else graph_fn(head_n)  # type: ignore[operator]
@@ -112,6 +120,66 @@ def test_send_unequal_visits_are_added_removed_not_occurrence_unsupported() -> N
     assert "worker" not in labels.root
     why = labels.inconclusive.get("worker", labels.notes.get("worker", ""))
     assert "added" in why.lower() or "removed" in why.lower() or "changed" in why.lower()
+
+
+def test_send_sibling_add_messages_one_changed_is_root() -> None:
+    """One add_messages sibling changed content; swapping it back restores base → root."""
+    _, labels, bad, _ = _label(("a", "b"), tags={"a": "A"}, graph_fn=build_add_messages)
+    assert bad is None
+    assert "worker" in labels.root
+    note = labels.notes.get("worker", "")
+    assert "proven" in note.lower()
+    assert payload_hash({"task": "a"}) in note
+    assert "collect" not in labels.root
+
+
+def test_send_sibling_add_messages_both_changed_is_changed_not_root() -> None:
+    """Both siblings changed: one swap does not restore the base fold → changed, not root."""
+    _, labels, bad, _ = _label(("a", "b"), tags={"a": "A", "b": "B"}, graph_fn=build_add_messages)
+    assert bad is None
+    assert "worker" not in labels.root
+    why = labels.inconclusive.get("worker", "")
+    assert "changed" in why.lower()
+    assert payload_hash({"task": "a"}) in why
+
+
+def test_send_sibling_add_messages_id_collision_is_unsupported() -> None:
+    """Same message id from two siblings → unsupported, no label."""
+    _, labels, bad, _ = _label(
+        ("a", "b"), message_ids={"a": "shared", "b": "shared"}, graph_fn=build_add_messages
+    )
+    assert bad is not None
+    assert bad.pattern == "add_messages_id_collision"
+    assert "shared" in bad.reason
+    assert payload_hash({"task": "a"}) in bad.reason
+    assert payload_hash({"task": "b"}) in bad.reason
+    assert "both write message id" in bad.reason
+    assert labels.root == () and labels.propagated == () and not labels.inconclusive
+
+
+def test_send_sibling_add_messages_remove_is_unsupported() -> None:
+    """RemoveMessage / REMOVE_ALL_MESSAGES → unsupported, no label."""
+    _, labels, bad, _ = _label(("a", "b"), remove_tasks=("a",), graph_fn=build_add_messages)
+    assert bad is not None
+    assert bad.pattern == "add_messages_remove"
+    assert payload_hash({"task": "a"}) in bad.reason
+    assert "RemoveMessage/REMOVE_ALL_MESSAGES" in bad.reason
+    assert labels.root == () and labels.propagated == () and not labels.inconclusive
+
+
+def test_send_sibling_add_messages_missing_id_is_unsupported() -> None:
+    """A sibling message with no id → unsupported. Do not invent an id.
+
+    LangGraph stamps ``id=None`` onto the recorded write. A blank id is what still
+    has no id after that assignment.
+    """
+    _, labels, bad, _ = _label(("a", "b"), message_ids={"a": ""}, graph_fn=build_add_messages)
+    assert bad is not None
+    assert bad.pattern == "add_messages_missing_id"
+    assert payload_hash({"task": "a"}) in bad.reason
+    assert "message 0" in bad.reason
+    assert "has no id" in bad.reason
+    assert labels.root == () and labels.propagated == () and not labels.inconclusive
 
 
 def test_non_send_visit_mismatch_still_occurrence_unsupported() -> None:
