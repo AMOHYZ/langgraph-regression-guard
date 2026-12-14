@@ -3,7 +3,7 @@
 ## Unreleased
 
 - **A/A gate footer source.** The KPI gate footer reads aggregated `(alarms, runs, date)` from
-  `aa_results` in `lgcov.yaml` (default `docs/benchmark/aa-results.json`) and prints
+  `aa_false_alarms` in `lgcov.yaml` (default `docs/benchmark/aa-false-alarms.json`) and prints
   `A/A: x/n false alarms (95% CI …, source: …, date)`. Missing or invalid files print
   `A/A: not measured` (never a guessed rate). Gate decisions are unchanged.
 - **T317 key_view message dicts.** Default serve matching now coerces allowlisted plain/role

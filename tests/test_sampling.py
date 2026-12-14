@@ -24,7 +24,7 @@ from lgcov.sampling import (
 )
 from lgcov.stats import required_n, wilson
 
-_FIXTURE_AA = Path(__file__).resolve().parent / "fixtures" / "aa-results.json"
+_FIXTURE_AA = Path(__file__).resolve().parent / "fixtures" / "aa-false-alarms.json"
 
 KPI_ = KPI.binary("grounded", "every claim is supported", "Is every claim supported?")
 POLITE = KPI.binary("polite", "the answer is polite", "Is the answer polite?")
@@ -331,7 +331,7 @@ def test_aa_footer_from_fixture_file() -> None:
 
 def test_aa_footer_missing_file_is_not_measured(tmp_path: Path) -> None:
     """(b) Missing file → not measured (never a guessed 0/… rate)."""
-    missing = tmp_path / "no-aa-results.json"
+    missing = tmp_path / "no-aa-false-alarms.json"
     assert load_aa_false_alarms(missing) is None
     text = aa_false_alarms(None)
     assert text == "A/A: not measured"

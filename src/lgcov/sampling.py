@@ -45,7 +45,7 @@ from lgcov.stats import (
     wilson,
 )
 
-DEFAULT_AA_RESULTS = "docs/benchmark/aa-results.json"
+DEFAULT_AA_FALSE_ALARMS = "docs/benchmark/aa-false-alarms.json"
 _AA_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _AA_KEYS = frozenset({"alarms", "runs", "date", "provenance"})
 
@@ -571,10 +571,10 @@ def load_aa_false_alarms(path: Path | str) -> AaFalseAlarms | None:
         raw: object = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError):
         return None
-    return _parse_aa_results(raw, source=str(path))
+    return _parse_aa_false_alarms(raw, source=str(path))
 
 
-def _parse_aa_results(raw: object, *, source: str) -> AaFalseAlarms | None:
+def _parse_aa_false_alarms(raw: object, *, source: str) -> AaFalseAlarms | None:
     if not isinstance(raw, dict) or not all(isinstance(k, str) for k in raw):
         return None
     if set(raw) - _AA_KEYS:

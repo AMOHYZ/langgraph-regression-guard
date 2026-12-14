@@ -271,7 +271,7 @@ from lgcov.review_command import Accept, Override, comment_event, quoted
 from lgcov.review_commit import commit as review_commit
 from lgcov.review_fetch import fetch
 from lgcov.sampling import (
-    DEFAULT_AA_RESULTS,
+    DEFAULT_AA_FALSE_ALARMS,
     KpiStats,
     fail_reason_lines,
     gate_exit_code,
@@ -1842,7 +1842,7 @@ def _evaluate(
         l2_lines=(
             *policy.calibration,
             *([""] if policy.calibration and stats else []),
-            *(_l2_tables(stats, groups, gate, cfg.aa_results) if stats else ()),
+            *(_l2_tables(stats, groups, gate, cfg.aa_false_alarms) if stats else ()),
             *(["", *lowered] if (lowered := worse_case_lines(stats)) else []),
             *(["", *why] if (why := fail_reason_lines(stats)) else []),
         ),
@@ -2324,11 +2324,11 @@ def _l2_tables(
     stats: list[KpiStats],
     groups: list[Group],
     gate: GateConfig,
-    aa_results: str = DEFAULT_AA_RESULTS,
+    aa_false_alarms: str = DEFAULT_AA_FALSE_ALARMS,
 ) -> list[str]:
     grouped = [*render_groups(groups), ""] if groups else []
     return [
-        *render_gate_table(stats, gate.alpha, gate.power, aa=load_aa_false_alarms(aa_results)),
+        *render_gate_table(stats, gate.alpha, gate.power, aa=load_aa_false_alarms(aa_false_alarms)),
         "",
         *grouped,
         *render_kpi_table(stats),
@@ -2732,7 +2732,7 @@ def _judge_cmd(argv: list[str]) -> int:
         return EXIT_ERROR
     groups = _groups(stats, specs, cfg, gate)
     print("\n".join([*calibration, *([""] if calibration else [])]), end="")
-    print("\n".join(_l2_tables(stats, groups, gate, cfg.aa_results)))
+    print("\n".join(_l2_tables(stats, groups, gate, cfg.aa_false_alarms)))
     if rechecked:
         print("\n".join(["", *rechecked]))
     code = groups_exit(
