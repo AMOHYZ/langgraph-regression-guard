@@ -1,10 +1,11 @@
 """T063: how far each judge agrees with human labels (pure).
 
 Rows come from a labels CSV (case_id, judge_id, judge_label, human_label, and optionally
-judge_confidence and question_form) and from the overrides `review.apply_decision` saves.
-The positive class is a failure, a label scoring under 0.5 in the KPI's score_map: TPR is
-the share of human-failed cases the judge also failed, TNR the share of human-passed cases
-it passed. A judge's band (PR B) is what it may do to a PR: block, flag or advise.
+judge_confidence, question_form, labeller, labeller_id) and from the overrides
+`review.apply_decision` saves. The positive class is a failure, a label scoring under 0.5
+in the KPI's score_map: TPR is the share of human-failed cases the judge also failed, TNR
+the share of human-passed cases it passed. A judge's band (PR B) is what it may do to a PR:
+block, flag or advise. Calibration stats default to human labellers only.
 """
 
 from __future__ import annotations
@@ -25,8 +26,11 @@ from lgcov.stats import wilson
 BINARY: Mapping[str, float] = {"pass": 1.0, "fail": 0.0}
 Band = Literal["blocking", "flag", "advisory"]
 BANDS: tuple[Band, ...] = ("blocking", "flag", "advisory")
+Labeller = Literal["human", "agent", "blind-pack", "unknown"]
+LabelsUsed = Literal["human-only", "all"]
+WRITTEN_LABELLERS: frozenset[str] = frozenset({"human", "agent", "blind-pack"})
 COLUMNS = ("case_id", "judge_id", "judge_label", "human_label")
-OPTIONAL = ("judge_confidence", "question_form")
+OPTIONAL = ("judge_confidence", "question_form", "labeller_id")
 _Z = 1.959963984540054
 
 
@@ -38,14 +42,40 @@ class Row:
     human_label: str
     judge_confidence: float | None = None  # the judge's confidence in its own label
     question_form: str = ""  # Jev's confidence shifts between question forms
+    labeller: Labeller = "unknown"  # who produced human_label; unknown = old file, never written
+    labeller_id: str = ""  # optional; never inferred
+
+
+def _parse_labeller(raw: object, *, line: int, required: bool) -> Labeller:
+    """Schema 2 requires a written labeller; old files omit the field and load as unknown."""
+    if not isinstance(raw, str) or not raw.strip():
+        if required:
+            raise ValueError(f"labels CSV line {line}: labeller must be human|agent|blind-pack")
+        return "unknown"
+    value = raw.strip()
+    if value == "human":
+        return "human"
+    if value == "agent":
+        return "agent"
+    if value == "blind-pack":
+        return "blind-pack"
+    if required:
+        raise ValueError(f"labels CSV line {line}: labeller must be human|agent|blind-pack")
+    return "unknown"
 
 
 def read_labels(text: str) -> list[Row]:
-    """A labels CSV. Every row needs the four COLUMNS; confidence, if given, is in 0..1."""
+    """A labels CSV. Every row needs the four COLUMNS; confidence, if given, is in 0..1.
+
+    Schema 2: a `labeller` column is present; each cell must be human|agent|blind-pack.
+    Old files (no labeller column) load each row as labeller=unknown — never guessed.
+    """
     reader = csv.DictReader(io.StringIO(text))
-    missing = [c for c in COLUMNS if c not in (reader.fieldnames or [])]
+    fields = reader.fieldnames or []
+    missing = [c for c in COLUMNS if c not in fields]
     if missing:
         raise ValueError(f"labels CSV: missing columns {missing}; it needs {list(COLUMNS)}")
+    schema2 = "labeller" in fields
     rows = []
     for line, raw in enumerate(reader, start=2):  # the header is line 1
         v = {c: (raw.get(c) or "").strip() for c in (*COLUMNS, *OPTIONAL)}
@@ -60,6 +90,8 @@ def read_labels(text: str) -> list[Row]:
                 confidence = math.nan
             if not 0 <= confidence <= 1:
                 raise ValueError(f"labels CSV line {line}: judge_confidence must be in 0..1")
+        cell = raw.get("labeller") if schema2 else None
+        labeller = _parse_labeller(cell, line=line, required=schema2)
         rows.append(
             Row(
                 v["case_id"],
@@ -68,6 +100,8 @@ def read_labels(text: str) -> list[Row]:
                 v["human_label"],
                 confidence,
                 v["question_form"],
+                labeller,
+                v["labeller_id"],
             )
         )
     return rows
@@ -78,7 +112,8 @@ def rows_from_overrides(
 ) -> tuple[list[Row], int]:
     """One row per override that names its KPI and the judge's label, with the human's
     score mapped back to the KPI's label of that score. Others are counted, never guessed.
-    T102: one label per case and reviewer; a reviewer's later override of a case wins."""
+    T102: one label per case and reviewer; a reviewer's later override of a case wins.
+    A missing labeller loads as unknown; never invent human."""
     rows: dict[tuple[str, str, object], Row] = {}
     skipped = 0
     for i, line in enumerate(text for text in lines if text.strip()):
@@ -95,9 +130,31 @@ def rows_from_overrides(
             continue
         case = record.get("case_id")
         case_id = case if isinstance(case, str) and case else f"override-{i}"
+        labeller = _parse_labeller(record.get("labeller"), line=i + 1, required=False)
+        labeller_id = record.get("labeller_id")
+        lid = labeller_id if isinstance(labeller_id, str) else ""
         rows.pop((kpi, case_id, record.get("reviewer")), None)  # re-inserted last: newest
-        rows[(kpi, case_id, record.get("reviewer"))] = Row(case_id, kpi, judged, human)
+        rows[(kpi, case_id, record.get("reviewer"))] = Row(
+            case_id, kpi, judged, human, labeller=labeller, labeller_id=lid
+        )
     return list(rows.values()), skipped
+
+
+def filter_label_rows(rows: Sequence[Row], *, include_agent_labels: bool = False) -> list[Row]:
+    """Human-only by default; with the flag, also agent and blind-pack. Unknown always out."""
+    allowed: frozenset[str] = WRITTEN_LABELLERS if include_agent_labels else frozenset({"human"})
+    return [r for r in rows if r.labeller in allowed]
+
+
+def unknown_labeller_hint(rows: Sequence[Row]) -> str | None:
+    """One-line migration hint when any row loaded without a labeller. Never rewrite files."""
+    n = sum(1 for r in rows if r.labeller == "unknown")
+    if n == 0:
+        return None
+    return (
+        f"{n} labels have no labeller (loaded as unknown); "
+        "add labeller=human|agent|blind-pack — never guessed."
+    )
 
 
 def _agreement(pairs: Sequence[tuple[str, str]]) -> tuple[float, float]:
@@ -442,10 +499,15 @@ def moved_band(previous: Band, s: JudgeStats) -> Band:
 
 
 def bands_document(
-    stats: Sequence[JudgeStats], jev_model: str | None, previous: Mapping[str, Band] | None = None
+    stats: Sequence[JudgeStats],
+    jev_model: str | None,
+    previous: Mapping[str, Band] | None = None,
+    *,
+    labels_used: LabelsUsed = "human-only",
 ) -> str:
     """calibration/bands.json: each labelled judge's band and the numbers behind it, and the
-    jev_model its labels were made with. It lives in the repo, so a band moves in a diff."""
+    jev_model its labels were made with. It lives in the repo, so a band moves in a diff.
+    `labels_used` records whether κ/TPR/TNR came from human labels only or also agent/blind-pack."""
     judges = {
         s.judge_id: {
             "band": moved_band((previous or {}).get(s.judge_id, "advisory"), s),
@@ -460,7 +522,12 @@ def bands_document(
         }
         for s in stats
     }
-    doc = {"version": 1, "jev_model": jev_model, "judges": judges}
+    doc = {
+        "version": 2,
+        "jev_model": jev_model,
+        "labels_used": labels_used,
+        "judges": judges,
+    }
     return json.dumps(doc, indent=2, sort_keys=True) + "\n"
 
 

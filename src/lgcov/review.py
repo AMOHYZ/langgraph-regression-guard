@@ -55,14 +55,20 @@ def apply_decision(
     baseline: Cassette,
     candidate: Cassette,
     calibration_file: Path,
+    *,
+    labeller_id: str = "",
 ) -> Cassette:
-    """Return the new baseline cassette after a human review decision."""
+    """Return the new baseline cassette after a human review decision.
+
+    Overrides always stamp labeller=human. labeller_id is omitted unless the caller
+    passes one (CLI: only when `--reviewer <id>` is set).
+    """
     if decision.action == "accept":
         updated = dict(baseline)
         updated[decision.node] = candidate[decision.node]  # re-record this node only
         return updated
     if decision.action == "override":
-        example = {
+        example: dict[str, object] = {
             "node": decision.node,
             "output": candidate[decision.node]["output"],
             "human_label": decision.label,
@@ -71,7 +77,10 @@ def apply_decision(
             "kpi": decision.kpi,
             "judge_label": decision.judge_label,
             "case_id": decision.case_id,
+            "labeller": "human",
         }
+        if labeller_id:
+            example["labeller_id"] = labeller_id
         with calibration_file.open("a") as f:
             f.write(json.dumps(example, sort_keys=True) + "\n")
     return baseline  # reject / override keep the baseline

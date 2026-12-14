@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Calibration labeller provenance.** Each label records who produced it
+  (`labeller`: `human` | `agent` | `blind-pack`; optional `labeller_id`). `lgcov calibrate`
+  and bands default to human labels only; `--include-agent-labels` includes agent/blind-pack
+  and sets `labels_used` on `bands.json` (schema version 2). Old files without the field load
+  as `unknown` (excluded; one-line migration hint). Overrides always stamp `labeller=human`.
 - **A/A gate footer source.** The KPI gate footer reads aggregated `(alarms, runs, date)` from
   `aa_false_alarms` in `lgcov.yaml` (default `docs/benchmark/aa-false-alarms.json`) and prints
   `A/A: x/n false alarms (95% CI …, source: …, date)`. Missing or invalid files print

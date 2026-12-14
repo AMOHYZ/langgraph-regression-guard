@@ -13,6 +13,7 @@ from lgcov.calibration import (
     case_folds,
     cohen_kappa,
     cross_fit,
+    filter_label_rows,
     fit_temperature,
     judge_bands,
     judge_stats,
@@ -24,6 +25,7 @@ from lgcov.calibration import (
     rows_from_overrides,
     saved_case_lines,
     tune_threshold,
+    unknown_labeller_hint,
     upsert_case,
 )
 
@@ -144,6 +146,43 @@ def test_labels_csv_needs_its_columns_and_a_confidence_in_0_1() -> None:
 def test_labels_outside_the_kpi_name_the_judge() -> None:
     with pytest.raises(ValueError, match="grounded.*'maybe'"):
         judge_stats("grounded", _rows([("maybe", "pass")]))
+
+
+def test_schema2_label_with_empty_labeller_is_rejected() -> None:
+    # Schema 2: header includes labeller; empty / missing cell is never guessed.
+    header = "case_id,judge_id,judge_label,human_label,labeller\n"
+    with pytest.raises(ValueError, match="line 2.*labeller"):
+        read_labels(header + "c1,grounded,fail,fail,\n")
+    with pytest.raises(ValueError, match="line 2.*labeller"):
+        read_labels(header + "c1,grounded,fail,fail,robot\n")
+
+
+def test_agent_labels_are_excluded_from_human_only_calibration() -> None:
+    human = [Row(f"h{i}", "grounded", "fail", "fail", labeller="human") for i in range(8)] + [
+        Row(f"h{i}", "grounded", "pass", "pass", labeller="human") for i in range(8, 16)
+    ]
+    agent = [Row(f"a{i}", "grounded", "pass", "fail", labeller="agent") for i in range(20)]
+    rows = human + agent
+    only_human = filter_label_rows(rows)
+    assert [r.labeller for r in only_human] == ["human"] * 16
+    s = judge_stats("grounded", only_human)
+    assert s.n == 16 and s.kappa == 1.0
+    with_agent = filter_label_rows(rows, include_agent_labels=True)
+    assert len(with_agent) == 36
+    assert judge_stats("grounded", with_agent).n == 36
+    doc = json.loads(bands_document([s], None, labels_used="human-only"))
+    assert (doc["version"], doc["labels_used"]) == (2, "human-only")
+
+
+def test_old_labels_csv_loads_as_unknown_with_a_migration_hint() -> None:
+    text = "case_id,judge_id,judge_label,human_label\nc1,grounded,fail,fail\n"
+    text += "c2,grounded,pass,pass\n"
+    rows = read_labels(text)
+    assert [r.labeller for r in rows] == ["unknown", "unknown"]
+    assert filter_label_rows(rows) == []
+    assert filter_label_rows(rows, include_agent_labels=True) == []  # unknown always out
+    hint = unknown_labeller_hint(rows)
+    assert hint is not None and "never guessed" in hint and hint.startswith("2 labels")
 
 
 # T063 PR B: bands, on the lower bounds of the TPR and TNR intervals.

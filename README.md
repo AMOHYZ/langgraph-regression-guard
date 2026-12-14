@@ -696,9 +696,10 @@ neither command family reads the other. Prefer "gate round" or "benchmark round"
 
 `lgcov calibrate` compares each judge with human labels: every CSV under
 `calibration/labels/` (columns `case_id, judge_id, judge_label, human_label`, plus optional
-`judge_confidence` and `question_form`) and the overrides in `calibration/overrides.jsonl`.
-Name CSVs to read those instead; `--taxonomy` gives each KPI's labels (default `pass` /
-`fail`).
+`judge_confidence`, `question_form`, `labeller`, `labeller_id`) and the overrides in
+`calibration/overrides.jsonl`. Stats use `labeller=human` only by default;
+`--include-agent-labels` also counts `agent` and `blind-pack` (never `unknown`). Name CSVs
+to read those instead; `--taxonomy` gives each KPI's labels (default `pass` / `fail`).
 
 ```bash
 lgcov calibrate   # the demo: 40 synthetic labels in calibration/labels/demo.csv

@@ -79,10 +79,12 @@ from lgcov.calibration import (
     Band,
     Bands,
     JudgeStats,
+    LabelsUsed,
     Row,
     band_changes,
     bands_document,
     calibrate,
+    filter_label_rows,
     judge_bands,
     labels_needed_lines,
     read_labels,
@@ -91,6 +93,7 @@ from lgcov.calibration import (
     rows_from_overrides,
     saved_case_lines,
     uncalibrated_line,
+    unknown_labeller_hint,
     upsert_case,
 )
 from lgcov.candidate import (
@@ -2775,11 +2778,15 @@ def _label_rows(
 
 
 def _bands_after(
-    stats: list[JudgeStats], before: object, jev_model: str | None
+    stats: list[JudgeStats],
+    before: object,
+    jev_model: str | None,
+    *,
+    labels_used: LabelsUsed = "human-only",
 ) -> tuple[str, object]:
     # T102: the new bands.json, moved from `before` by the up-guard, as text and parsed
     previous, _ = recorded_bands(before)
-    text = bands_document(stats, jev_model, previous)
+    text = bands_document(stats, jev_model, previous, labels_used=labels_used)
     after: object = json.loads(text)
     return text, after
 
@@ -2790,18 +2797,35 @@ def _recalibrate(
     overrides: Path | None,
     specs: list[KPISpec],
     jev_model: str | None,
+    *,
+    include_agent_labels: bool = False,
 ) -> int:
     """Calibrate from these labels and rewrite bands.json, saying which bands moved."""
     rows, skipped = _label_rows(labels, overrides, specs)
+    hint = unknown_labeller_hint(rows)
+    if hint is not None:
+        print(hint)
+    used = filter_label_rows(rows, include_agent_labels=include_agent_labels)
+    labels_used: LabelsUsed = "all" if include_agent_labels else "human-only"
     if not rows:
         print(
             f"No calibration labels: {bands} unchanged. Add CSVs under "
             f"{bands.parent / 'labels'}, or override a verdict with `lgcov review override`."
         )
         return 0
-    stats = calibrate(rows, {spec.name: spec.score_map for spec in specs})
+    if include_agent_labels:
+        print(
+            f"Calibration stats: including agent/blind-pack labels (--include-agent-labels); "
+            f"{len(used)} of {len(rows)} rows."
+        )
+    else:
+        print(f"Calibration stats: human labels only ({len(used)} of {len(rows)} rows).")
+    if not used:
+        print(f"No usable labels after labeller filter: {bands} unchanged.")
+        return 0
+    stats = calibrate(used, {spec.name: spec.score_map for spec in specs})
     before: object = json.loads(bands.read_text(encoding="utf-8")) if bands.is_file() else None
-    text, after = _bands_after(stats, before, jev_model)
+    text, after = _bands_after(stats, before, jev_model, labels_used=labels_used)
     kinds = {spec.name: spec.judge for spec in specs}
     print("\n".join(render_calibration(stats, kinds, jev_model, recorded_bands(after)[0])))
     bands.parent.mkdir(parents=True, exist_ok=True)
@@ -2824,18 +2848,31 @@ def _calibrate_cmd(argv: list[str]) -> int:
         "labels",
         nargs="*",
         help="CSVs: case_id, judge_id, judge_label, human_label[, judge_confidence, "
-        "question_form]; default: calibration/labels/*.csv and calibration/overrides.jsonl",
+        "question_form, labeller, labeller_id]; default: calibration/labels/*.csv and "
+        "calibration/overrides.jsonl",
     )
     ap.add_argument("--overrides", help="the overrides `lgcov review override` saved")
     ap.add_argument("--taxonomy", help="taxonomy.yaml with each KPI's labels (default pass/fail)")
     ap.add_argument("--config", default=DEFAULT_CONFIG, help="lgcov.yaml, for jev_model")
     ap.add_argument("--bands", default=_BANDS, help="write each judge's band here (T063)")
+    ap.add_argument(
+        "--include-agent-labels",
+        action="store_true",
+        help="count agent and blind-pack labels in κ/TPR/TNR (default: human only; unknown never)",
+    )
     args = ap.parse_args(argv)
     try:
         jev_model = _pinned_jev_model(args.config)
         specs = list(load_taxonomy(args.taxonomy).kpi_specs) if args.taxonomy else []
         labels, overrides = _calibration_inputs(Path(args.bands), args.labels, args.overrides)
-        return _recalibrate(Path(args.bands), labels, overrides, specs, jev_model)
+        return _recalibrate(
+            Path(args.bands),
+            labels,
+            overrides,
+            specs,
+            jev_model,
+            include_agent_labels=args.include_agent_labels,
+        )
     except (OSError, ValueError) as exc:  # ValueError covers malformed JSON lines too
         print(f"lgcov calibrate: {exc}", file=sys.stderr)
         return EXIT_ERROR
@@ -3723,7 +3760,13 @@ def _review_cmd(argv: list[str]) -> int:
         case_id=args.case_id,
     )
     candidate = {spec.node: {"input": node_input, "output": node_output}}
-    apply_decision(decision, {}, candidate, bands.parent / "overrides.jsonl")
+    apply_decision(
+        decision,
+        {},
+        candidate,
+        bands.parent / "overrides.jsonl",
+        labeller_id=args.reviewer,  # --reviewer <id> stamps labeller_id; omit otherwise
+    )
     print(f"Saved the override to {bands.parent / 'overrides.jsonl'}.")
     if args.human_label != args.judge_label:  # the judge got it wrong: re-check it every PR
         saved = bands.parent / "cases" / f"{spec.name}.jsonl"
@@ -3800,11 +3843,12 @@ def _calibration_changes(args: argparse.Namespace, specs: list[KPISpec], cfg: Co
         return []
     labels, overrides = _calibration_inputs(here, [], None)
     rows, _ = _label_rows(labels, overrides, specs)
-    if not rows:
+    used = filter_label_rows(rows)
+    if not used:
         return [f"This PR changed {here.parent}/ but it has no calibration labels."]
     before: object = json.loads(base.read_text(encoding="utf-8")) if base.is_file() else None
-    stats = calibrate(rows, {spec.name: spec.score_map for spec in specs})
-    _, after = _bands_after(stats, before, cfg.jev_model)
+    stats = calibrate(used, {spec.name: spec.score_map for spec in specs})
+    _, after = _bands_after(stats, before, cfg.jev_model, labels_used="human-only")
     lines = band_changes(before, after) or ["Calibration changed; no judge's band moved."]
     committed: object = json.loads(here.read_text(encoding="utf-8")) if here.is_file() else None
     if recorded_bands(committed) != recorded_bands(after):
