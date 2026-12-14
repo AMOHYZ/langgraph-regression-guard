@@ -1,0 +1,53 @@
+{
+  "graph": {
+    "nodes": {
+      "finalize_summary": {},
+      "reflect_on_summary": {},
+      "summarize_sources": {}
+    }
+  },
+  "runs": [
+    {
+      "inputs": {
+        "research_topic": "What is the capital of France?"
+      },
+      "steps": [
+        {
+          "code": "1bf735037d8356a7",
+          "input": {
+            "research_topic": "What is the capital of France?"
+          },
+          "node": "summarize_sources",
+          "output": {
+            "running_summary": "Summary of What is the capital of France?: Paris is the capital of France."
+          }
+        },
+        {
+          "code": "b96525104b466e50",
+          "input": {
+            "research_topic": "What is the capital of France?",
+            "running_summary": "Summary of What is the capital of France?: Paris is the capital of France."
+          },
+          "node": "reflect_on_summary",
+          "output": {
+            "reflection": "[996] follow-up for What is the capital of France?"
+          }
+        },
+        {
+          "code": "af7eefd023b36bd6",
+          "input": {
+            "reflection": "[996] follow-up for What is the capital of France?",
+            "research_topic": "What is the capital of France?",
+            "running_summary": "Summary of What is the capital of France?: Paris is the capital of France."
+          },
+          "node": "finalize_summary",
+          "output": {
+            "running_summary": "## Summary\n\nSummary of What is the capital of France?: Paris is the capital of France."
+          }
+        }
+      ]
+    }
+  ],
+  "schema": 2,
+  "scheme": "ast"
+}
