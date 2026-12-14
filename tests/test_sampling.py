@@ -1,11 +1,13 @@
 """T073: k samples per judged case; pass@k, pass^k, flakiness and cost per KPI."""
 
 from collections.abc import Callable, Iterator
+from pathlib import Path
 
 import pytest
 
 from lgcov.judges import KPI, JudgeInfraError, NodeState, Verdict
 from lgcov.sampling import (
+    AaFalseAlarms,
     Sample,
     aa_false_alarms,
     case_stats,
@@ -14,12 +16,15 @@ from lgcov.sampling import (
     judge_samples,
     k_gate,
     kpi_stats,
+    load_aa_false_alarms,
     lost_too_many,
     render_gate_table,
     usage_tokens,
     worse_case_lines,
 )
 from lgcov.stats import required_n, wilson
+
+_FIXTURE_AA = Path(__file__).resolve().parent / "fixtures" / "aa-results.json"
 
 KPI_ = KPI.binary("grounded", "every claim is supported", "Is every claim supported?")
 POLITE = KPI.binary("polite", "the answer is polite", "Is the answer polite?")
@@ -295,17 +300,45 @@ def test_the_same_drop_on_10_cases_is_inconclusive_and_prints_the_required_n() -
     assert gate_exit_code([stats], inconclusive_blocks=True) == 1  # ...1 with the switch, never 2
 
 
-# T305: the A/A false-alarm rate beside N*, from counts; no count is "not measured", never 0.
+# A/A footer: Wilson CI + source/date from a committed results file (T305 shape, T314 source).
 def test_aa_false_alarms_print_the_wilson_ci() -> None:
     lo, hi = wilson(0, 12)
     assert lo == 0.0 and hi == pytest.approx(0.2425, abs=1e-4)
-    assert aa_false_alarms((0, 12)) == "A/A false alarms 0/12 (95% CI 0–0.24)"
+    measured = AaFalseAlarms(alarms=0, runs=12, date="2026-01-02", source="aa.json")
+    assert aa_false_alarms(measured) == (
+        "A/A: 0/12 false alarms (95% CI 0.00-0.24, source: aa.json, 2026-01-02)"
+    )
 
 
 def test_aa_false_alarms_with_no_runs_are_not_measured_never_zero() -> None:
     text = aa_false_alarms(None)
-    assert text == "A/A false alarms: not measured"
+    assert text == "A/A: not measured"
     assert "0/" not in text
+
+
+def test_aa_footer_from_fixture_file() -> None:
+    """(a) Fixture A/A file → exact footer line with Wilson CI, source, and date."""
+    loaded = load_aa_false_alarms(_FIXTURE_AA)
+    assert loaded == AaFalseAlarms(alarms=1, runs=20, date="2026-01-02", source=str(_FIXTURE_AA))
+    assert aa_false_alarms(loaded) == (
+        f"A/A: 1/20 false alarms (95% CI 0.01-0.24, source: {_FIXTURE_AA}, 2026-01-02)"
+    )
+    lines = render_gate_table([kpi_stats(KPI_, 1, *_drop(10, 1))], aa=loaded)
+    assert lines[5] == (
+        f"A/A: 1/20 false alarms (95% CI 0.01-0.24, source: {_FIXTURE_AA}, 2026-01-02)"
+    )
+
+
+def test_aa_footer_missing_file_is_not_measured(tmp_path: Path) -> None:
+    """(b) Missing file → not measured (never a guessed 0/… rate)."""
+    missing = tmp_path / "no-aa-results.json"
+    assert load_aa_false_alarms(missing) is None
+    text = aa_false_alarms(None)
+    assert text == "A/A: not measured"
+    assert "0/" not in text
+    lines = render_gate_table([kpi_stats(KPI_, 1, *_drop(10, 1))])
+    assert "A/A: not measured" in lines
+    assert not any("0/" in line and "false alarms" in line for line in lines)
 
 
 def test_the_aa_line_sits_below_the_gate_table_after_a_blank_line() -> None:
@@ -316,18 +349,19 @@ def test_the_aa_line_sits_below_the_gate_table_after_a_blank_line() -> None:
         "| ⚠️ INCONCLUSIVE | — |",
         "| ⚠️ underpowered: need 61 more cases for grounded (N*=71) |" + " |" * 10,
         "",  # without it, markdown reads the next line as one more table row
-        "A/A false alarms: not measured",
+        "A/A: not measured",
         "",
     ]
-    measured = render_gate_table([kpi_stats(KPI_, 1, base, new)], aa=(1, 20))
-    assert measured[5] == "A/A false alarms 1/20 (95% CI 0.01–0.24)"
+    measured = AaFalseAlarms(alarms=1, runs=20, date="2026-01-02", source="aa.json")
+    with_aa = render_gate_table([kpi_stats(KPI_, 1, base, new)], aa=measured)
+    assert with_aa[5] == ("A/A: 1/20 false alarms (95% CI 0.01-0.24, source: aa.json, 2026-01-02)")
 
 
 def test_the_aa_line_shows_with_no_underpowered_kpi() -> None:
     base, new = _drop(200, 20)
     lines = render_gate_table([kpi_stats(KPI_, 1, base, new)])
     assert not any("underpowered" in line for line in lines)
-    assert lines[3:5] == ["", "A/A false alarms: not measured"]
+    assert lines[3:5] == ["", "A/A: not measured"]
 
 
 def test_the_aa_line_shows_once_under_two_underpowered_kpis() -> None:
@@ -335,7 +369,7 @@ def test_the_aa_line_shows_once_under_two_underpowered_kpis() -> None:
     gated = gate_kpis([kpi_stats(KPI_, 1, base, new), kpi_stats(POLITE, 1, base, new)])
     lines = render_gate_table(gated)
     assert sum("underpowered" in line for line in lines) == 2
-    assert sum("A/A false alarms" in line for line in lines) == 1
+    assert sum(line.startswith("A/A:") for line in lines) == 1
 
 
 def test_holm_stops_a_borderline_kpi_from_blocking() -> None:

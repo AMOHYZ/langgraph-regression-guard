@@ -91,9 +91,11 @@ class Config:
 
     group_by: tuple[str, ...] = ("node", "slice")  # T090: report.group_by
     langsmith: LangSmithConfig = field(default_factory=LangSmithConfig)  # T103
+    aa_results: str = "docs/benchmark/aa-results.json"  # gate-footer A/A counts file
 
 
 _KEYS = (
+    "aa_results",
     "cassette_dir",
     "gate",
     "gate_judge",
@@ -317,6 +319,7 @@ def parse_config(raw: object, overrides: Mapping[str, str | None] | None = None)
         optimised_model_family=_family_block(d.get("optimised_model"), "optimised_model"),
         group_by=_group_by(d.get("report", {})),
         langsmith=_langsmith(d.get("langsmith", {})),
+        aa_results=_str(d.get("aa_results", "docs/benchmark/aa-results.json"), "aa_results"),
     )
 
 

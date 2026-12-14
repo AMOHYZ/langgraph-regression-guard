@@ -1,0 +1,6 @@
+{
+  "alarms": 0,
+  "runs": 1,
+  "date": "2026-11-14",
+  "provenance": "docs/benchmark.md#aa-at-k3 2026-11-14 valid K=3 row (lgcov 16c1b2b); invalid same-day timed-out trial not counted"
+}
