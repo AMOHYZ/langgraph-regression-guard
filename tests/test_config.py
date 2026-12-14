@@ -75,6 +75,13 @@ def test_cli_override_beats_file_value(tmp_path: Path) -> None:
     assert cfg.graph_entrypoint == "a.py:graph"  # None means "flag not given"
 
 
+def test_aa_false_alarms_defaults_and_overrides(tmp_path: Path) -> None:
+    defaulted = load_config(_write(tmp_path, "graph_entrypoint: a.py:g\n"))
+    assert defaulted.aa_false_alarms == "docs/benchmark/aa-false-alarms.json"
+    path = _write(tmp_path, "graph_entrypoint: a.py:g\naa_false_alarms: custom/aa.json\n")
+    assert load_config(path).aa_false_alarms == "custom/aa.json"
+
+
 def test_unknown_key_lists_valid_keys(tmp_path: Path) -> None:
     with pytest.raises(
         ValueError, match=r"graph_entry.*valid keys.*cassette_dir.*graph_entrypoint"

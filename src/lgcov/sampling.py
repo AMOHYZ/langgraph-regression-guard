@@ -11,10 +11,13 @@ Benjamini-Hochberg across the advisory ones. Flakiness is shown, never decided o
 
 from __future__ import annotations
 
+import json
+import re
 import time
 from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
+from pathlib import Path
 from statistics import fmean
 
 from lgcov.cassette import TRANSPORT_ERRORS
@@ -41,6 +44,10 @@ from lgcov.stats import (
     paired_test,
     wilson,
 )
+
+DEFAULT_AA_FALSE_ALARMS = "docs/benchmark/aa-false-alarms.json"
+_AA_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_AA_KEYS = frozenset({"alarms", "runs", "date", "provenance"})
 
 # Gateways name token counts either way; both are accepted.
 _USAGE_KEYS = (("input_tokens", "output_tokens"), ("prompt_tokens", "completion_tokens"))
@@ -535,29 +542,83 @@ def _p(p: float | None) -> str:
     return "—" if p is None else "<0.001" if p < 0.001 else f"{p:.3f}"
 
 
-def _rate_end(v: float) -> str:
-    return "0" if v == 0 else "1" if v == 1 else f"{v:.2f}"
+def _aa_ci_end(v: float) -> str:
+    """A/A footer always prints two decimals (0.00-0.79)."""
+    return f"{v:.2f}"
 
 
-def aa_false_alarms(counts: tuple[int, int] | None) -> str:
-    """T305: the A/A false-alarm rate, from (alarms, runs) with its Wilson 95% CI. A false
-    alarm is an A/A (base-vs-base) run on which the gate gave any BLOCK or attribution named
-    any root. None, or no runs, is "not measured": never 0, which would claim no false alarm."""
-    if counts is None or counts[1] == 0:
-        return "A/A false alarms: not measured"
-    alarms, runs = counts
-    lo, hi = wilson(alarms, runs)
-    return f"A/A false alarms {alarms}/{runs} (95% CI {_rate_end(lo)}–{_rate_end(hi)})"
+@dataclass(frozen=True)
+class AaFalseAlarms:
+    """Aggregated A/A false-alarm counts for the gate footer. Invalid trials are never stored."""
+
+    alarms: int
+    runs: int
+    date: str  # ISO calendar day YYYY-MM-DD, printed so the reader can judge age
+    source: str  # path shown in the footer (config path or the file that was read)
+    provenance: str | None = None  # optional pointer to the source row; not printed
+
+
+def load_aa_false_alarms(path: Path | str) -> AaFalseAlarms | None:
+    """Read (alarms, runs, date) from a committed results file. Missing or invalid → None.
+
+    Structural validity only: no age-out. Unknown keys, bad types, runs < 1, or alarms > runs
+    all yield None so the footer prints "not measured" (never a guessed rate).
+    """
+    p = Path(path)
+    if not p.is_file():
+        return None
+    try:
+        raw: object = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return None
+    return _parse_aa_false_alarms(raw, source=str(path))
+
+
+def _parse_aa_false_alarms(raw: object, *, source: str) -> AaFalseAlarms | None:
+    if not isinstance(raw, dict) or not all(isinstance(k, str) for k in raw):
+        return None
+    if set(raw) - _AA_KEYS:
+        return None
+    alarms, runs, date = raw.get("alarms"), raw.get("runs"), raw.get("date")
+    if not isinstance(alarms, int) or isinstance(alarms, bool):
+        return None
+    if not isinstance(runs, int) or isinstance(runs, bool):
+        return None
+    if not isinstance(date, str) or not _AA_DATE.match(date):
+        return None
+    if alarms < 0 or runs < 1 or alarms > runs:
+        return None
+    provenance = raw.get("provenance")
+    if provenance is not None and not isinstance(provenance, str):
+        return None
+    return AaFalseAlarms(
+        alarms=alarms,
+        runs=runs,
+        date=date,
+        source=source,
+        provenance=provenance,
+    )
+
+
+def aa_false_alarms(result: AaFalseAlarms | None) -> str:
+    """Gate-footer A/A line: Wilson 95% CI plus source path and date. None is not measured."""
+    if result is None or result.runs < 1:
+        return "A/A: not measured"
+    lo, hi = wilson(result.alarms, result.runs)
+    return (
+        f"A/A: {result.alarms}/{result.runs} false alarms "
+        f"(95% CI {_aa_ci_end(lo)}-{_aa_ci_end(hi)}, source: {result.source}, {result.date})"
+    )
 
 
 def render_gate_table(
     stats: Sequence[KpiStats],
     alpha: float = 0.05,
     power: float = 0.8,
-    aa: tuple[int, int] | None = None,
+    aa: AaFalseAlarms | None = None,
 ) -> list[str]:
     """T091, markdown: one row per KPI, plus a ⚠️ row under an INCONCLUSIVE one that has
-    fewer cases than it needs (N*); below the table, the A/A false-alarm rate (T305)."""
+    fewer cases than it needs (N*); below the table, the A/A false-alarm rate."""
     lines = [
         "| KPI | n | base | PR | Δ (95% CI) | p adj. | δ | MDE | N* | verdict | root |",
         "|---|---|---|---|---|---|---|---|---|---|---|",
