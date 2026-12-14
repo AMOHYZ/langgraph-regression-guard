@@ -1,0 +1,21 @@
+# Dogfood taxonomy for LDR-81 propose dry run: code + fake judges only ($0).
+version: 1
+system: local-deep-researcher-81-dogfood
+failure_modes:
+  - id: reflect_drift
+    description: reflect_on_summary stops emitting a follow-up or drifts on the same summary.
+kpis:
+  - name: reflect_runs
+    failure_mode: reflect_drift
+    node: reflect_on_summary
+    judge: code
+    description: Every gate case visits reflect_on_summary.
+    rubric: Did the run visit reflect_on_summary?
+    check: {type: node_visited, node: reflect_on_summary}
+  - name: reflection_mentions_topic
+    failure_mode: reflect_drift
+    node: reflect_on_summary
+    judge: fake
+    description: Offline stand-in for an LLM judge on the reflection payload.
+    rubric: Does the reflection mention the research topic?
+    check: {fail_every: "99", when_input_contains: "France"}
