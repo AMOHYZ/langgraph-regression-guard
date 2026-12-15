@@ -2918,11 +2918,36 @@ def test_cli_calibrate_writes_bands_json_with_the_pinned_jev_model(
     assert "| judge | band | n | TPR: catches human-failed cases |" in out
     assert "| answer_states_order_status | flag | 40 | 0.90 [0.70, 0.97] |" in out
     assert "jev_model: jev-2026-10" in out
+    assert "Calibration stats: human labels only (40 of 40 rows)." in out
     doc = json.loads(bands.read_text(encoding="utf-8"))
     assert (doc["jev_model"], doc["judges"]["answer_states_order_status"]["band"]) == (
         "jev-2026-10",
         "flag",
     )
+    assert (doc["version"], doc["labels_used"]) == (2, "human-only")
+
+
+def test_cli_calibrate_include_agent_labels_says_so(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    labels = tmp_path / "labels.csv"
+    labels.write_text(
+        "case_id,judge_id,judge_label,human_label,labeller\n"
+        "c1,grounded,fail,fail,human\n"
+        "c2,grounded,pass,pass,human\n"
+        "c3,grounded,fail,fail,agent\n"
+        "c4,grounded,pass,pass,agent\n",
+        encoding="utf-8",
+    )
+    bands = tmp_path / "bands.json"
+    assert main(["calibrate", str(labels), "--bands", str(bands)]) == 0
+    out = capsys.readouterr().out
+    assert "human labels only (2 of 4 rows)" in out
+    assert json.loads(bands.read_text(encoding="utf-8"))["labels_used"] == "human-only"
+    assert main(["calibrate", str(labels), "--bands", str(bands), "--include-agent-labels"]) == 0
+    out = capsys.readouterr().out
+    assert "including agent/blind-pack labels (--include-agent-labels); 4 of 4 rows" in out
+    assert json.loads(bands.read_text(encoding="utf-8"))["labels_used"] == "all"
 
 
 def test_cli_ci_comment_says_what_a_non_blocking_judge_still_needs(

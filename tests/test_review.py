@@ -72,6 +72,24 @@ def test_override_records_the_judge_it_corrects(tmp_path: Path) -> None:
     apply_decision(d, BASE, NEW, cal)
     row = json.loads(cal.read_text().strip())
     assert (row["kpi"], row["judge_label"], row["case_id"]) == ("grounded", "fail", "run-0/answer")
+    assert row["labeller"] == "human"
+    assert "labeller_id" not in row  # omit unless the caller passes labeller_id
+
+
+def test_override_sets_labeller_id_only_when_passed(tmp_path: Path) -> None:
+    cal = tmp_path / "cal.jsonl"
+    d = ReviewDecision(
+        node="answer",
+        action="override",
+        reviewer="ahmed",
+        label=1.0,
+        kpi="grounded",
+        judge_label="fail",
+        case_id="run-0/answer",
+    )
+    apply_decision(d, BASE, NEW, cal, labeller_id="ahmed")
+    row = json.loads(cal.read_text().strip())
+    assert row["labeller"] == "human" and row["labeller_id"] == "ahmed"
 
 
 # T186: `reject` makes the PR's cassette_dir the base's again (docs/review.md).
