@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **TranscriptChannel (langgraph 1.3).** A three-node `TranscriptChannel` graph without a
+  checkpointer records and replays content-keyed: unchanged code serves every node with zero
+  drift; changing only B's prompt makes B root and C propagated, and C is never served stale
+  (nodes and cassettes see the full message list — a checkpoint `_TranscriptRef` never reaches
+  the cassette). The same graph with `MemorySaver` is `unsupported` (`checkpointer`), same as
+  other checkpointer graphs. Tests skip when `langgraph.channels.transcript` is missing (locked
+  1.2.25); run with `uv run --with langgraph==1.3.3 --with langgraph-checkpoint==4.4.0`. Matrix
+  row in `docs/validation/replay-audit.md`. No lock bump in this change.
 - **Calibration labeller provenance.** Each label records who produced it
   (`labeller`: `human` | `agent` | `blind-pack`; optional `labeller_id`). `lgcov calibrate`
   and bands default to human labels only; `--include-agent-labels` includes agent/blind-pack
