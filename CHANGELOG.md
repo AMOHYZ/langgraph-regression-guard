@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Lock bump.** `uv.lock` resolves langgraph **1.3.3**, langgraph-checkpoint **4.4.0**,
+  langgraph-sdk **0.4.17**, and new sdk dep **meteorjson 3.13.0** (was langgraph 1.2.25 /
+  checkpoint 4.3.0 / sdk 0.4.8). langchain-core stays **1.9.0**. `pyproject.toml` lower
+  bounds unchanged (`langgraph>=1.2.16`). CI `checks` runs the locked 1.3.3 stack;
+  parallel job `langgraph-1-2-25` re-runs the full suite after pinning 1.2.25 + checkpoint
+  4.3.0 into the synced venv (core 1.9.0). Versions 1.2.16–1.2.24 remain allowed by the floor
+  but are not tested in CI.
 - **Human accept is gray, not green.** `lgcov review approve`, `lgcov cassette accept`, and
   `/lgcov accept` stamp one shared change-record Approval with `accepted_at` (UTC ISO),
   `expires_at` (default 30 days, max 90; `--expires-days` / `acceptance.expires_days`),
@@ -16,9 +23,9 @@
   drift; changing only B's prompt makes B root and C propagated, and C is never served stale
   (nodes and cassettes see the full message list — a checkpoint `_TranscriptRef` never reaches
   the cassette). The same graph with `MemorySaver` is `unsupported` (`checkpointer`), same as
-  other checkpointer graphs. Tests skip when `langgraph.channels.transcript` is missing (locked
-  1.2.25); run with `uv run --with langgraph==1.3.3 --with langgraph-checkpoint==4.4.0`. Matrix
-  row in `docs/validation/replay-audit.md`. No lock bump in this change.
+  other checkpointer graphs. Tests run on the locked 1.3.3 stack; they skip when
+  `langgraph.channels.transcript` is missing (CI job `langgraph-1-2-25`). Matrix row in
+  `docs/validation/replay-audit.md`.
 - **Calibration labeller provenance.** Each label records who produced it
   (`labeller`: `human` | `agent` | `blind-pack`; optional `labeller_id`). `lgcov calibrate`
   and bands default to human labels only; `--include-agent-labels` includes agent/blind-pack
@@ -60,8 +67,8 @@
 - **T300 message id upgrade.** A cassette recorded on langgraph 1.2.24 / langchain-core 1.8.x
   replays under 1.2.25 / 1.9.0 with zero drift and every node still served: default
   `BaseMessage.id` / encode-form `data.id` are ignored by compare and by `key_view`. A real
-  content change still drifts and is labelled root. CI job `t300-message-ids` still runs
-  `pytest -m t300` with `--with` the same pair as a guard.
+  content change still drifts and is labelled root. Covered by CI job `langgraph-1-2-25`
+  (full suite on pinned 1.2.25 / checkpoint 4.3.0 / core 1.9.0).
 - **T295 fixture pages not fetched.** Pinned keep-runs report which fixture `by_url` pages this run never requested (`grounding.json` `pages_not_fetched` with fixture-form URLs; markdown `fixture pages not fetched: N (base) / M (head)`). Informational only — not INVALID. Status 0 / 403 still count as requested. Record mode omits the line. `--from-runs` with a missing key prints `not re-checked (saved runs)` and does not recompute.
 - Pinned benchmarks persist search failures as G2 and page failures as PAGE_ERROR, even when the agent catches them. A follow-on G1 remains visible after the page error, and saved runs retain the same grounding verdict.
 

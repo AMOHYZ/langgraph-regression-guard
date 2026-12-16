@@ -86,9 +86,10 @@ so far: [docs/benchmark.md](docs/benchmark.md).
 pip install lgcov
 ```
 
-Python 3.12 or newer. The package is [`lgcov` on PyPI](https://pypi.org/project/lgcov/), like
-its command. With uv: `uv add --dev lgcov`. For the newest commit instead of the latest
-release: `pip install "git+https://github.com/AMOHYZ/langgraph-regression-guard"`.
+Python 3.12 or newer. Tested on LangGraph 1.2.25 and 1.3.3. The package is
+[`lgcov` on PyPI](https://pypi.org/project/lgcov/), like its command. With uv:
+`uv add --dev lgcov`. For the newest commit instead of the latest release:
+`pip install "git+https://github.com/AMOHYZ/langgraph-regression-guard"`.
 
 What changed in each release: [CHANGELOG.md](CHANGELOG.md). How a release is cut:
 [docs/releasing.md](docs/releasing.md).
@@ -222,7 +223,9 @@ served, which rules out the first two.
 - **A subgraph container and a tools-node container still run live.** Schema 2 serves
   matching inner nodes and tool calls as units. A schema-1 cassette has no units, so those
   innards run live on every PR.
-- Cassettes recorded on LangGraph 1.2.25 replay with 0 drift on 1.3.2 and 1.3.3 (tests/test_t311_lg13_message_ids.py).
+- Cassettes recorded on LangGraph 1.2.25 replay with 0 drift on 1.3.2 and 1.3.3
+  (tests/test_t311_lg13_message_ids.py). CI tests the locked 1.3.3 stack and, in parallel,
+  the prior 1.2.25 + checkpoint 4.3.0 + langchain-core 1.9.0 stack.
 
 Served vs `--live` on the demo, measured: [docs/benchmark-speed.md](docs/benchmark-speed.md) (`make bench-speed`).
 
