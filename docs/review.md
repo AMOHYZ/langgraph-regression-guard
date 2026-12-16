@@ -94,9 +94,14 @@ Each acts on the PR's head commit as it stands when the command runs.
 the report showed. `all` takes every node that drifts in any run. A named node that doesn't drift
 is refused, and so is a run that crashed or stopped early, since nothing after the stop ran. On
 the command line, this is `lgcov cassette accept --nodes <nodes>`, or `--all-drifted`, with
-`--candidate-in <file>`. Afterwards the PR changes its own cassettes, so its next report can't read
-SHIP: at best it reads "No decision: needs_human" ([verdict-actions.md](verdict-actions.md),
-row 12).
+`--candidate-in <file>`. Afterwards the PR changes its own cassettes, and the shared accept record
+(`change-record.json`) is stamped with who accepted, `accepted_at` (UTC ISO), and
+`expires_at` (default 30 days, max 90). The next report shows gray
+**accepted, not proven** (approver + expires `YYYY-MM-DD`), never green SHIP; covered
+KPI cells are demoted the same way. When the accept expires, the report is
+`needs_human` with reason **acceptance expired**
+([verdict-actions.md](verdict-actions.md)). Legacy records without `expires_at` count as
+expired. `lgcov review approve` and `lgcov cassette accept` write the same record.
 
 **`override`** records that the judge was wrong on one case. `--label` is what it should have said,
 one of the KPI's labels in the base's taxonomy. What the judge did say comes from the report's
@@ -231,7 +236,7 @@ It never reaches a shell. `tests/test_workflow_lint.py` fails CI if a workflow h
 
 | Command | What the commit may change |
 |---|---|
-| `accept` | `<cassette_dir>/baseline.json` |
+| `accept` | `<cassette_dir>/baseline.json` and `change-record.json` (shared accept expiry) |
 | `reject` | Regular files under `<cassette_dir>/`: restored, removed or put back. A symlink or submodule there, on either side, refuses |
 | `override` | `calibration/overrides.jsonl`, `calibration/cases/<kpi>.jsonl` and `calibration/bands.json` |
 

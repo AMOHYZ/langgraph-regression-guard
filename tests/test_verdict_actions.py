@@ -45,6 +45,22 @@ ROWS: dict[str, Evidence] = {
     "not_checked": Evidence(not_checked=("respond",)),
     "abstained": Evidence(abstained=("tone",), statistical="INCONCLUSIVE", k_gate=1),
     "inconclusive": Evidence(statistical="INCONCLUSIVE", k_gate=1),
+    "acceptance_expired": Evidence(
+        statistical="SHIP",
+        k_gate=1,
+        acceptance_status="expired",
+        acceptance_approver="alice",
+        acceptance_expires="2026-01-01",
+    ),
+    "accepted_not_proven": Evidence(
+        statistical="SHIP",
+        k_gate=1,
+        acceptance_status="active",
+        acceptance_approver="alice",
+        acceptance_expires="2027-01-15",
+        acceptance_kpis=("tone",),
+        cassettes_edited=True,
+    ),
     "cassettes_edited": Evidence(cassettes_edited=True, statistical="SHIP", k_gate=2),
     "pools_edited": Evidence(pools_edited=True, statistical="SHIP", k_gate=2),
     "unsupported": Evidence(
@@ -105,6 +121,8 @@ def _filled(cell: str) -> str:
         ),
         ("<drift>", ROWS["format_length_drift"].format_length_drift),
         ("<control_passed>", ROWS["control_passed"].control_passed),
+        ("<approver>", "alice"),
+        ("<expires>", "2027-01-15"),
     ):
         cell = cell.replace(placeholder, value)
     return cell
@@ -307,7 +325,10 @@ def test_enforcing_mode_exits_by_what_the_run_found() -> None:
             elif e.infra:
                 assert a.exit_code == 2
             elif e.inconclusive_blocks and (
-                e.not_checked or e.abstained or e.statistical == "INCONCLUSIVE"
+                e.not_checked
+                or e.abstained
+                or e.statistical == "INCONCLUSIVE"
+                or e.acceptance_status == "expired"
             ):
                 assert a.exit_code == 1 and a.verdict == "needs_human"
             else:
@@ -321,6 +342,8 @@ def test_an_undecided_run_says_what_its_exit_code_means() -> None:
     switched = decide_action(replace(ROWS["inconclusive"], inconclusive_blocks=True))
     assert "that is not a finding against the agent" in switched.next_step
     for state in (
+        "acceptance_expired",
+        "accepted_not_proven",
         "cassettes_edited",
         "pools_edited",
         "unsupported",
@@ -468,6 +491,33 @@ COMMENTS: dict[str, tuple[CiResult, int, str]] = {
         "needs_human",
     ),
     "inconclusive": (UNDECIDED, 0, "needs_human"),
+    "acceptance_expired": (
+        replace(
+            SHIPPED,
+            acceptance_status="expired",
+            acceptance_approver="alice",
+            acceptance_expires="2026-01-01",
+            replay_lines=NO_DRIFT,
+            tally=UNTOUCHED_0,
+        ),
+        0,
+        "needs_human",
+    ),
+    "accepted_not_proven": (
+        replace(
+            SHIPPED,
+            acceptance_status="active",
+            acceptance_approver="alice",
+            acceptance_expires="2027-01-15",
+            acceptance_kpis=("tone",),
+            cassettes_edited=True,
+            replay_lines=NO_DRIFT,
+            tally=UNTOUCHED_0,
+            notes=("⚠️ This PR changes `cassettes`, the expected outputs this gate compares.",),
+        ),
+        0,
+        "needs_human",
+    ),
     "cassettes_edited": (
         replace(
             SHIPPED,

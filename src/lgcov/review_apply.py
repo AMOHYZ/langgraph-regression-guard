@@ -139,7 +139,7 @@ def allowed(job: Job, path: str) -> bool:
         return False
     command = job.command
     if isinstance(command, Accept):
-        return path == f"{job.cassette_dir}/baseline.json"
+        return path in {f"{job.cassette_dir}/baseline.json", "change-record.json"}
     if isinstance(command, Reject):
         return path.startswith(f"{job.cassette_dir}/")
     calibration = ("overrides.jsonl", f"cases/{command.kpi}.jsonl", "bands.json")

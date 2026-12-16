@@ -19,6 +19,9 @@ from lgcov.adoption import (
 
 
 def test_approve_binds_shas_and_hashes_and_advances_state() -> None:
+    from datetime import UTC, datetime
+
+    now = datetime(2026, 12, 16, 12, 0, 0, tzinfo=UTC)
     record = ChangeRecord.new(pr=7, base_sha="b" * 40, candidate_sha="c" * 40)
     approved = approve_bind(
         record,
@@ -27,6 +30,7 @@ def test_approve_binds_shas_and_hashes_and_advances_state() -> None:
         base_hash="hbase",
         candidate_hash="hcand",
         approver="ahmed",
+        now=now,
     )
     assert approved.state == "approved"
     assert approved.approval is not None
@@ -37,6 +41,10 @@ def test_approve_binds_shas_and_hashes_and_advances_state() -> None:
         candidate_hash="hcand",
         approver="ahmed",
         risk_acceptance=None,
+        accepted_at="2026-12-16T12:00:00+00:00",
+        expires_at="2027-01-15T12:00:00+00:00",
+        nodes=(),
+        kpis=(),
     )
     assert approved.history[-1] == "approved"
 
