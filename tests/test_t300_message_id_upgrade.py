@@ -1,8 +1,8 @@
 """T300: langgraph 1.2.25 / langchain-core 1.9.0 default message ids must not false-root.
 
 The committed cassette was recorded on langgraph 1.2.24 + langchain-core 1.8.5. Covered by
-CI job ``langgraph-1-2-25`` (full suite under ``--with langgraph==1.2.25`` and
-``langgraph-checkpoint==4.3.0``). Default pytest also runs these on the locked stack.
+CI job ``langgraph-1-2-25`` (full suite after pinning langgraph 1.2.25 + checkpoint 4.3.0).
+Default pytest also runs these on the locked stack.
 """
 
 from __future__ import annotations

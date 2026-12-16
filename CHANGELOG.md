@@ -6,8 +6,9 @@
   langgraph-sdk **0.4.17**, and new sdk dep **meteorjson 3.13.0** (was langgraph 1.2.25 /
   checkpoint 4.3.0 / sdk 0.4.8). langchain-core stays **1.9.0**. `pyproject.toml` lower
   bounds unchanged (`langgraph>=1.2.16`). CI `checks` runs the locked 1.3.3 stack;
-  parallel job `langgraph-1-2-25` re-runs the full suite under 1.2.25 + checkpoint 4.3.0
-  + core 1.9.0. Versions 1.2.16–1.2.24 remain allowed by the floor but are not tested in CI.
+  parallel job `langgraph-1-2-25` re-runs the full suite after pinning 1.2.25 + checkpoint
+  4.3.0 into the synced venv (core 1.9.0). Versions 1.2.16–1.2.24 remain allowed by the floor
+  but are not tested in CI.
 - **Human accept is gray, not green.** `lgcov review approve`, `lgcov cassette accept`, and
   `/lgcov accept` stamp one shared change-record Approval with `accepted_at` (UTC ISO),
   `expires_at` (default 30 days, max 90; `--expires-days` / `acceptance.expires_days`),
@@ -67,7 +68,7 @@
   replays under 1.2.25 / 1.9.0 with zero drift and every node still served: default
   `BaseMessage.id` / encode-form `data.id` are ignored by compare and by `key_view`. A real
   content change still drifts and is labelled root. Covered by CI job `langgraph-1-2-25`
-  (full suite under 1.2.25 / checkpoint 4.3.0 / core 1.9.0).
+  (full suite on pinned 1.2.25 / checkpoint 4.3.0 / core 1.9.0).
 - **T295 fixture pages not fetched.** Pinned keep-runs report which fixture `by_url` pages this run never requested (`grounding.json` `pages_not_fetched` with fixture-form URLs; markdown `fixture pages not fetched: N (base) / M (head)`). Informational only — not INVALID. Status 0 / 403 still count as requested. Record mode omits the line. `--from-runs` with a missing key prints `not re-checked (saved runs)` and does not recompute.
 - Pinned benchmarks persist search failures as G2 and page failures as PAGE_ERROR, even when the agent catches them. A follow-on G1 remains visible after the page error, and saved runs retain the same grounding verdict.
 
