@@ -1,11 +1,7 @@
 """TranscriptChannel (langgraph 1.3): cassette sees full messages; checkpointer stays unsupported.
 
-Skip on the locked 1.2.25 stack (no ``langgraph.channels.transcript``). Run with::
-
-    uv run --with langgraph==1.3.3 --with langgraph-checkpoint==4.4.0 \\
-      pytest -q tests/test_transcript_channel.py
-
-(1.3.3 alone leaves the lock's checkpoint without ``_Transcript``).
+Runs on the locked 1.3.3 + checkpoint 4.4.0 stack. Skips when
+``langgraph.channels.transcript`` is missing (e.g. CI job ``langgraph-1-2-25``).
 """
 
 from __future__ import annotations

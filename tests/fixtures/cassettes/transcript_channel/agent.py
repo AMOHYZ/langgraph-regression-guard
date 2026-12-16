@@ -3,8 +3,8 @@
 a seeds an AI message, b appends from a prompt closure, c reads the whole list into
 ``summary``. Checkpointer is optional so MemorySaver graphs can assert ``unsupported``.
 
-``TranscriptChannel`` is imported inside ``build`` so collecting tests on locked
-langgraph 1.2.25 (no transcript module) still succeeds. No ``from __future__ import
+``TranscriptChannel`` is imported inside ``build`` so collecting tests on langgraph
+1.2.x (no transcript module) still succeeds. No ``from __future__ import
 annotations`` here: LangGraph's ``get_type_hints`` must see the live channel class.
 """
 
@@ -57,8 +57,8 @@ def build(
     checkpointer: Checkpointer = None,
 ) -> Agent:
     """Compile a → b → c. Override ``b_prompt`` for drift; pass a checkpointer for unsupported."""
-    # Lazy: module absent on locked langgraph 1.2.25; tests skipif that import.
-    from langgraph.channels.transcript import TranscriptChannel  # type: ignore[import-not-found]
+    # Lazy: module absent on langgraph 1.2.x; tests skipif that import.
+    from langgraph.channels.transcript import TranscriptChannel
 
     class State(TypedDict, total=False):
         messages: Annotated[list[AnyMessage], TranscriptChannel]
