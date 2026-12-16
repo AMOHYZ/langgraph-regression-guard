@@ -95,7 +95,10 @@ precision is **0.56 (31 of 55)** (one vote per edit: **0.57 (12 of 21)**).
 
 **(e) Calibration that lives in the repo.** A reviewer's override is a label versioned in
 git, and the next PR re-estimates the judge's κ, TPR and TNR from those labels and moves
-the judge between advising and blocking. No hosted service.
+the judge between advising and blocking. No hosted service. A human **accept** of drift
+(`review approve`, `cassette accept`, `/lgcov accept`) stamps a shared expiry-bound record
+and shows gray **accepted, not proven** (who + expires `YYYY-MM-DD`) — never a green pass;
+plain `approved-by` still changes no verdict.
 *Status: built ([PR #33](https://github.com/AMOHYZ/langgraph-regression-guard/pull/33)):
 `lgcov review override` saves a label, the judge's band moves on the next PR, and saved
 cases re-judge the judge.* Partial: Kitaru also calibrates evaluators from human judgments,

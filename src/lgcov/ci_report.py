@@ -127,6 +127,11 @@ class CiResult:
     format_length_drift: str = ""  # T126: length drift + judge-only gains → needs_human
     control_passed: str = ""  # T123: negative control passed → needs_human
     control_audit: bool = False  # T123: audit flag
+    # Durable human accept from change-record; never counted as pass.
+    acceptance_status: str = ""  # "", "active", or "expired"
+    acceptance_approver: str = ""
+    acceptance_expires: str = ""  # UTC YYYY-MM-DD
+    acceptance_kpis: tuple[str, ...] = ()
 
     @property
     def action(self) -> Action:
@@ -182,6 +187,16 @@ class CiResult:
                 mode=self.mode,
                 approved_by=self.approved_by,
                 ci_status=self.ci_status,
+                acceptance_status=(
+                    "active"
+                    if self.acceptance_status == "active"
+                    else "expired"
+                    if self.acceptance_status == "expired"
+                    else ""
+                ),
+                acceptance_approver=self.acceptance_approver,
+                acceptance_expires=self.acceptance_expires,
+                acceptance_kpis=self.acceptance_kpis,
             )
         )
 
@@ -204,6 +219,32 @@ def _claiming_no_ship(body: str) -> str:
         if not line.startswith("**What SHIP and BLOCK guarantee.**")
     ]
     return "\n".join(lines) + "\n"
+
+
+_ACCEPTED_CELL = "⬜ accepted, not proven"
+
+
+def _demote_accepted_cells(lines: Sequence[str], kpis: tuple[str, ...]) -> tuple[str, ...]:
+    """Replace 🟢 SHIP with gray accepted text for covered KPIs (empty kpis → every SHIP cell)."""
+    covered = set(kpis)
+    out: list[str] = []
+    for line in lines:
+        if "🟢 SHIP" not in line:
+            out.append(line)
+            continue
+        if not covered:
+            out.append(line.replace("🟢 SHIP", _ACCEPTED_CELL))
+            continue
+        if not line.startswith("|"):
+            out.append(line)
+            continue
+        cells = [c.strip() for c in line.strip("|").split("|")]
+        name = cells[0].split("(", 1)[0].strip() if cells else ""
+        if name in covered or any(k in line for k in covered):
+            out.append(line.replace("🟢 SHIP", _ACCEPTED_CELL))
+        else:
+            out.append(line)
+    return tuple(out)
 
 
 def render_ci_report(r: CiResult) -> str:
@@ -243,8 +284,11 @@ def render_ci_report(r: CiResult) -> str:
         lines += [f"🔴 {r.under_floor}", ""]
     if r.newly_uncovered:
         lines += ["Newly uncovered: " + ", ".join(f"`{n}`" for n in r.newly_uncovered), ""]
-    if r.l2_lines:
-        lines += ["### KPI gate (L2)", "", *r.l2_lines, ""]
+    l2 = r.l2_lines
+    if action.state == "accepted_not_proven" and l2:
+        l2 = _demote_accepted_cells(l2, r.acceptance_kpis)
+    if l2:
+        lines += ["### KPI gate (L2)", "", *l2, ""]
     if r.calibration_lines:
         lines += ["### Judge calibration", "", *r.calibration_lines, ""]
     lines += [*r.notes, ""] if r.notes else []

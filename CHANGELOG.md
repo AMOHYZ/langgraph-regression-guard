@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Human accept is gray, not green.** `lgcov review approve`, `lgcov cassette accept`, and
+  `/lgcov accept` stamp one shared change-record Approval with `accepted_at` (UTC ISO),
+  `expires_at` (default 30 days, max 90; `--expires-days` / `acceptance.expires_days`),
+  approver, and covered nodes/KPIs. While active, the PR comment is
+  `⬜ accepted, not proven` (`needs_human`, exit 0) with who and expires `YYYY-MM-DD`;
+  covered KPI cells show the same gray text instead of 🟢 SHIP. Expired or legacy records
+  without `expires_at` → `needs_human` reason `acceptance expired` (exit 0 by default;
+  `fail-on-inconclusive` can make it exit 1). Plain `approved-by` still never turns a run
+  green. Overrides still append one calibration label; the statistical verdict is unchanged.
 - **TranscriptChannel (langgraph 1.3).** A three-node `TranscriptChannel` graph without a
   checkpointer records and replays content-keyed: unchanged code serves every node with zero
   drift; changing only B's prompt makes B root and C propagated, and C is never served stale

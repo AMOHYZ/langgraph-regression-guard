@@ -123,13 +123,22 @@ def test_accept_writes_the_baseline_and_a_row_per_accepted_node(
     out = _accept(tmp_path, project, ["b"])
     assert _review_apply(["--dir", str(out)]) == 0
     changes = changes_from_json((out / "changes.json").read_text(encoding="utf-8"))
-    assert changes.write == ("cassettes/baseline.json",) and changes.remove == ()
+    assert changes.write == ("cassettes/baseline.json", "change-record.json")
+    assert changes.remove == ()
     assert [row[0] for row in changes.rows] == ["b"]
     node, before, after = changes.rows[0]
     assert before != after
     assert not (out / "reply.md").exists()
     # accept.md is lgcov's own summary beside the baseline: never committed
     assert (out / "pr" / "cassettes" / "accept.md").exists()
+    # Shared accept record: approver + expiry (never a green pass).
+    from lgcov.adoption import load_change_record
+
+    record = load_change_record(out / "pr" / "change-record.json")
+    assert record.approval is not None
+    assert record.approval.approver == "maintainer"
+    assert record.approval.expires_at is not None
+    assert "b" in record.approval.nodes
 
 
 def test_accept_all_takes_every_drifted_node(tmp_path: Path, project: Project) -> None:

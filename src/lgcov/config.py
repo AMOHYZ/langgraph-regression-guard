@@ -72,6 +72,13 @@ def tier_policy(tier: Tier, samples_per_case: int | None) -> TierPolicy:
 
 
 @dataclass(frozen=True)
+class AcceptanceConfig:
+    """Human accept TTL: default 30 days, never more than 90."""
+
+    expires_days: int = 30
+
+
+@dataclass(frozen=True)
 class Config:
     graph_entrypoint: str  # "<module or file.py>:<attr>"
     cassette_dir: str = "cassettes"
@@ -92,10 +99,16 @@ class Config:
     group_by: tuple[str, ...] = ("node", "slice")  # T090: report.group_by
     langsmith: LangSmithConfig = field(default_factory=LangSmithConfig)  # T103
     aa_false_alarms: str = "docs/benchmark/aa-false-alarms.json"  # gate-footer A/A counts file
+    acceptance: AcceptanceConfig = field(default_factory=AcceptanceConfig)
+
+    @property
+    def acceptance_expires_days(self) -> int:
+        return self.acceptance.expires_days
 
 
 _KEYS = (
     "aa_false_alarms",
+    "acceptance",
     "cassette_dir",
     "gate",
     "gate_judge",
@@ -239,6 +252,18 @@ def _group_by(raw: object) -> tuple[str, ...]:
     return tuple(g for g in ("node", "slice") if g in by)
 
 
+def _acceptance(raw: object) -> AcceptanceConfig:
+    if not isinstance(raw, dict):
+        raise ValueError("lgcov.yaml: 'acceptance' must be a mapping")
+    _check_keys(raw, ("expires_days",), "lgcov.yaml: acceptance")
+    days = raw.get("expires_days", 30)
+    if isinstance(days, bool) or not isinstance(days, int) or days < 1:
+        raise ValueError("lgcov.yaml: 'acceptance.expires_days' must be an integer of 1..90")
+    if days > 90:
+        raise ValueError(f"lgcov.yaml: acceptance expiry cannot exceed 90 days (got {days})")
+    return AcceptanceConfig(expires_days=days)
+
+
 def _langsmith(raw: object) -> LangSmithConfig:
     if not isinstance(raw, dict):
         raise ValueError("lgcov.yaml: 'langsmith' must be a mapping")
@@ -322,6 +347,7 @@ def parse_config(raw: object, overrides: Mapping[str, str | None] | None = None)
         aa_false_alarms=_str(
             d.get("aa_false_alarms", "docs/benchmark/aa-false-alarms.json"), "aa_false_alarms"
         ),
+        acceptance=_acceptance(d.get("acceptance", {})),
     )
 
 

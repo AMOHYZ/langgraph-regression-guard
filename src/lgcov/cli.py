@@ -30,7 +30,10 @@ from lgcov.adoption import (
     ChangeRecord,
     IllegalTransition,
     StaleApproval,
+    acceptance_status,
     approve_bind,
+    bind_accept_record,
+    expires_date_utc,
     load_change_record,
     require_fresh_approval,
     save_change_record,
@@ -1174,6 +1177,18 @@ def _cassette_accept(argv: list[str]) -> int:
     ap.add_argument("--candidate-sha", help="candidate commit SHA to match the approval")
     ap.add_argument("--base-hash", help="base content hash to match the approval")
     ap.add_argument("--candidate-hash", help="candidate content hash to match the approval")
+    ap.add_argument(
+        "--approver",
+        default="",
+        help="who accepted; stamped on the shared accept record (default: local)",
+    )
+    ap.add_argument(
+        "--expires-days",
+        type=int,
+        default=None,
+        help="acceptance TTL in days (default 30, max 90)",
+    )
+    ap.add_argument("--pr", type=int, default=0, help="PR number for the accept record")
     args = ap.parse_args(argv)
     if bool(args.nodes) == args.all_drifted:
         print(
@@ -1181,7 +1196,7 @@ def _cassette_accept(argv: list[str]) -> int:
             file=sys.stderr,
         )
         return EXIT_ERROR
-    if args.require_approval or args.change_record:
+    if args.require_approval:
         try:
             _check_accept_approval(args)
         except (OSError, ValueError, StaleApproval) as exc:
@@ -1249,16 +1264,40 @@ def _cassette_accept(argv: list[str]) -> int:
     print(summary, end="")
     print(f"wrote {path}")
     print(f"wrote {summary_path}")
-    if args.change_record:
-        try:
-            # Named `change`, not `record`: that name is the cassette.record import.
-            change = load_change_record(Path(args.change_record))
-            if change.state == "approved":
-                advanced = change.advance("baseline_updated")
-                save_change_record(Path(args.change_record), advanced)
-        except (OSError, ValueError, IllegalTransition) as exc:
-            print(f"lgcov cassette accept: change record: {exc}", file=sys.stderr)
-            return EXIT_ERROR
+    # Every accept path stamps the shared accept record (approver + expiry).
+    cr_path = Path(args.change_record) if args.change_record else Path("change-record.json")
+    try:
+        existing = load_change_record(cr_path) if cr_path.is_file() else None
+        expires_days = args.expires_days
+        if expires_days is None:
+            expires_days = cfg.acceptance_expires_days
+        stamped = bind_accept_record(
+            existing,
+            pr=args.pr or (existing.pr if existing is not None else 0),
+            base_sha=str(args.base_sha or (existing.base_sha if existing else "0" * 40)),
+            candidate_sha=str(
+                args.candidate_sha or (existing.candidate_sha if existing else "0" * 40)
+            ),
+            base_hash=str(
+                args.base_hash
+                or (existing.approval.base_hash if existing and existing.approval else "")
+            ),
+            candidate_hash=str(
+                args.candidate_hash
+                or (existing.approval.candidate_hash if existing and existing.approval else "")
+            ),
+            approver=args.approver or "local",
+            nodes=tuple(sorted(changed_nodes)),
+            expires_days=expires_days,
+        )
+        # Cassette accept updates the baseline; advance approved → baseline_updated.
+        if stamped.state == "approved":
+            stamped = stamped.advance("baseline_updated")
+        save_change_record(cr_path, stamped)
+        print(f"wrote {cr_path}")
+    except (OSError, ValueError, IllegalTransition) as exc:
+        print(f"lgcov cassette accept: change record: {exc}", file=sys.stderr)
+        return EXIT_ERROR
     return 0
 
 
@@ -2134,6 +2173,26 @@ def _ci_guard_exit(args: argparse.Namespace) -> int | None:
     return EXIT_NOT_DRIFTED if code == 1 else EXIT_ERROR
 
 
+def _with_acceptance(result: CiResult, path: Path) -> CiResult:
+    """Attach durable accept metadata for the PR comment; missing file → unchanged."""
+    if not path.is_file():
+        return result
+    try:
+        record = load_change_record(path)
+    except (OSError, ValueError):
+        return result
+    if record.approval is None:
+        return result
+    status = acceptance_status(record.approval, datetime.now(UTC))
+    return replace(
+        result,
+        acceptance_status=status,
+        acceptance_approver=record.approval.approver,
+        acceptance_expires=expires_date_utc(record.approval.expires_at),
+        acceptance_kpis=record.approval.kpis,
+    )
+
+
 def _ci(argv: list[str]) -> int:
     """T078: one run for the GitHub Action: report file, step outputs, exit code."""
     ap = argparse.ArgumentParser(prog="lgcov ci")
@@ -2176,6 +2235,11 @@ def _ci(argv: list[str]) -> int:
     ap.add_argument("--mode", choices=MODES, default="enforcing", help=_MODE_HELP)
     ap.add_argument("--approved-by", default="", help=_APPROVED_BY_HELP)
     ap.add_argument("--ci-status", choices=CI_STATUSES, default="", help=_CI_STATUS_HELP)
+    ap.add_argument(
+        "--change-record",
+        default="change-record.json",
+        help="shared accept record; missing file means no human accept",
+    )
     ap.add_argument("--candidate-out", help="only run the PR's code; write what it did here")
     ap.add_argument("--candidate-in", help="only decide, from what --candidate-out wrote")
     args = ap.parse_args(argv)
@@ -2192,12 +2256,15 @@ def _ci(argv: list[str]) -> int:
     guarded = _ci_guard_exit(args)
     if guarded is not None:
         return guarded
-    result = replace(
-        _locked(_ci_result(args), start, args.base_dir),
-        first_adoption=bootstrap,
-        mode=args.mode,
-        approved_by=tuple(n.strip() for n in args.approved_by.split(",") if n.strip()),
-        ci_status=args.ci_status,
+    result = _with_acceptance(
+        replace(
+            _locked(_ci_result(args), start, args.base_dir),
+            first_adoption=bootstrap,
+            mode=args.mode,
+            approved_by=tuple(n.strip() for n in args.approved_by.split(",") if n.strip()),
+            ci_status=args.ci_status,
+        ),
+        Path(args.change_record),
     )
     action = result.action
     report = Path(args.report).resolve()
@@ -3512,7 +3579,22 @@ def _review_apply(argv: list[str]) -> int:
     if isinstance(command, Accept):
         which = ["--all-drifted"] if command.nodes is None else ["--nodes", ",".join(command.nodes)]
         run = _cassette_accept
-        run_argv = ["accept", *which, "--candidate-in", candidate]
+        run_argv = [
+            "accept",
+            *which,
+            "--candidate-in",
+            candidate,
+            "--approver",
+            job.reviewer,
+            "--change-record",
+            "change-record.json",
+            "--base-sha",
+            job.base_sha,
+            "--candidate-sha",
+            job.head_sha,
+            "--pr",
+            str(job.pr),
+        ]
     elif isinstance(command, Override):
         # the judge's label from the report's copy; the reviewer and the note from GitHub
         run, watched = _review_cmd, "calibration"
@@ -3545,6 +3627,12 @@ def _review_apply(argv: list[str]) -> int:
     except (OSError, ValueError):
         return _apply_reply(out, "Not run: the command left a file that isn't a plain file.")
     write, remove = file_changes(job, fetched, after, watched)
+    # Accept also stamps the shared accept record at the repo root.
+    if isinstance(command, Accept):
+        cr_rel = "change-record.json"
+        cr_path = out / "pr" / cr_rel
+        if cr_path.is_file():
+            write = tuple(sorted({*write, cr_rel}))
     if not write and not remove:
         return _apply_reply(out, "Nothing committed: the command changed no file.")
     rows = (
@@ -3631,6 +3719,17 @@ def _review_approve(argv: list[str]) -> int:
     ap.add_argument("--note", default="", help="risk-acceptance note when --override")
     ap.add_argument("--verdict", default=None, help="statistical verdict to store unchanged")
     ap.add_argument("--change-record", default="change-record.json", help="where to write")
+    ap.add_argument(
+        "--expires-days",
+        type=int,
+        default=None,
+        help="acceptance TTL in days (default 30, max 90)",
+    )
+    ap.add_argument("--nodes", default="", help="comma-separated nodes this accept covers")
+    ap.add_argument("--kpis", default="", help="comma-separated KPIs this accept covers")
+    ap.add_argument(
+        "--config", default=DEFAULT_CONFIG, help="lgcov.yaml for acceptance.expires_days"
+    )
     args = ap.parse_args(argv)
     path = Path(args.change_record)
     if path.is_file():
@@ -3639,6 +3738,12 @@ def _review_approve(argv: list[str]) -> int:
         record = ChangeRecord.new(
             pr=args.pr, base_sha=args.base_sha, candidate_sha=args.candidate_sha
         )
+    expires_days = args.expires_days
+    if expires_days is None:
+        try:
+            expires_days = load_config(args.config).acceptance_expires_days
+        except (OSError, ValueError):
+            expires_days = None
     try:
         approved = approve_bind(
             record,
@@ -3650,6 +3755,9 @@ def _review_approve(argv: list[str]) -> int:
             override=args.override,
             note=args.note,
             statistical_verdict=args.verdict,
+            expires_days=expires_days,
+            nodes=tuple(n for n in args.nodes.split(",") if n),
+            kpis=tuple(k for k in args.kpis.split(",") if k),
         )
     except (IllegalTransition, StaleApproval, ValueError) as exc:
         print(f"lgcov review approve: {exc}", file=sys.stderr)

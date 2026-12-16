@@ -37,24 +37,29 @@ The first matching row wins. "The switch" is `fail-on-inconclusive` or
 | 9 | `not_checked` | Replay stopped early: a budget hit or `on-divergence: fail` | ⚠️ No decision: needs_human | Re-run with a bigger budget or `on-divergence: flag`, or review `<nodes>` yourself: lgcov did not check them. | 0, or 1 with the switch | 0 | `needs_human` |
 | 10 | `abstained` | A judge abstained on a blocking KPI, even under a SHIP | ⚠️ No decision: needs_human | Read the cases for `<kpi>` and decide. If the judge is wrong, record it with `lgcov review override`. | 0, or 1 with the switch | 0 | `needs_human` |
 | 11 | `inconclusive` | Statistical INCONCLUSIVE | ⚠️ No decision: needs_human | Read the KPI table, then merge on your own judgement or add the cases it asks for. | 0, or 1 with the switch | 0 | `needs_human` |
-| 12 | `cassettes_edited` | This PR edits its own cassettes, even under a SHIP | ⚠️ No decision: needs_human | Read the cassette diff and decide: this PR changed the expected outputs it is graded on, so lgcov can't vouch for it. | 0 | 0 | `needs_human` |
-| 13 | `pools_edited` | This PR edits `lineage.json` or a case pool folder, even under a SHIP | ⚠️ No decision: needs_human | Read the pool / lineage diff and decide: this PR changed case pools or lineage.json, which the gate reads from the base, so lgcov can't vouch for it. | 0 | 0 | `needs_human` |
-| 14 | `unsupported` | Attribution isn't safe (T133): occurrence pairing mismatch, missing/untrusted graph shape, rename-like add+delete, reducer/schema mis-label, add_messages id duplication, checkpointer, interrupt, parallel `InvalidUpdateError`, or Store-on-serve | ⚠️ No decision: needs_human | lgcov can't attribute this change safely: <reason>. Decide yourself; this is not a pass or a fail of the agent. | 0 | 0 | `needs_human` |
-| 15 | `unmeasured_root` | Drift root(s) no **observing** KPI/code check covers, under `fail-on: harmed-root` (even with a SHIP). Presence-only or upstream-only checks do not measure; the comment names why. | ⚠️ No decision: needs_human | Read the unmeasured root(s) and decide, or add a KPI/code check that observes their output or something downstream. `fail-on: harmed-root` never treats unmeasured drift as a pass. | 0 | 0 | `needs_human` |
-| 16 | `same_property_divergence` | Same-property branch scores diverge beyond MDE (`checks_same_property: true`) (T122) | ⚠️ No decision: needs_human | Same-property checks diverged beyond MDE (<divergence>). Decide yourself; divergence alone never fails the check. | 0 | 0 | `needs_human` |
-| 17 | `format_length_drift` | Response length drift (≥ +60%) **and** judge-only gains (T126) | ⚠️ No decision: needs_human | Format/length drifted with judge-only gains (<drift>). Decide yourself; length drift alone never fails the check. | 0 | 0 | `needs_human` |
-| 18 | `control_passed` | A pools negative control (`control: true`) passed (T123 v0) | ⚠️ No decision: needs_human | A negative control passed (<control_passed>). Decide yourself; v0 does not BLOCK on control passes (audit flag set). | 0 | 0 | `needs_human` |
-| 19 | `drift_not_enforced` | Drift, `fail-on: never`, no statistical verdict | ⚠️ No decision: needs_human | Read the drift table and decide. `fail-on: never` means lgcov won't fail this check on drift. | 0 | 0 | `needs_human` |
-| 20 | `advisory_drop_only` | No statistical verdict, and an advisory KPI dropped | ⚠️ No decision: needs_human | `<kpi>` dropped, but no KPI here can block yet. Decide yourself; `lgcov calibrate` is what lets its judge block. | 0 | 0 | `needs_human` |
-| 21 | `ship_advisory_drop` | SHIP, and an advisory KPI dropped | ⚠️ lgcov: SHIP (N blocking KPIs), advisory drop in `<kpi>` | Look at `<kpi>`: it dropped, but its judge is advisory and can't block this PR. | 0 | 0 | `pass` |
-| 22 | `nothing_ran` | Every node was served, so nothing re-ran; SHIP or no statistical verdict | 🟢 lgcov: every node served, nothing re-ran | Review as usual. lgcov measured nothing here: every node's code and masked input match the recording, so it was served. A change that reaches only a masked value, such as a run id or a message's usage, or a Store isn't seen. | 0 | 0 | `pass` |
-| 23 | `ship` | SHIP | 🟢 lgcov: SHIP (N blocking KPIs) | Review as usual. SHIP covers these KPIs on the recorded cases, nothing else. | 0 | 0 | `pass` |
-| 24 | `no_drift_no_kpi` | No drift, and no blocking KPI judged | 🟢 lgcov: no drift (no blocking KPI judged) | Review as usual. lgcov compared the recorded runs; it judged no KPI that can block. | 0 | 0 | `pass` |
+| 12 | `acceptance_expired` | A durable human accept is present and expired (missing `expires_at`, or `now >= expires_at`) | ⚠️ No decision: needs_human | acceptance expired. Re-accept with `lgcov review approve` or `lgcov cassette accept`, or decide without relying on the old acceptance. | 0, or 1 with the switch | 0 | `needs_human` |
+| 13 | `accepted_not_proven` | A non-expired human accept is bound (change-record Approval) | ⬜ lgcov: accepted, not proven | Accepted by `<approver>`; expires <expires>. This is not a statistical pass. | 0 | 0 | `needs_human` |
+| 14 | `cassettes_edited` | This PR edits its own cassettes, even under a SHIP | ⚠️ No decision: needs_human | Read the cassette diff and decide: this PR changed the expected outputs it is graded on, so lgcov can't vouch for it. | 0 | 0 | `needs_human` |
+| 15 | `pools_edited` | This PR edits `lineage.json` or a case pool folder, even under a SHIP | ⚠️ No decision: needs_human | Read the pool / lineage diff and decide: this PR changed case pools or lineage.json, which the gate reads from the base, so lgcov can't vouch for it. | 0 | 0 | `needs_human` |
+| 16 | `unsupported` | Attribution isn't safe (T133): occurrence pairing mismatch, missing/untrusted graph shape, rename-like add+delete, reducer/schema mis-label, add_messages id duplication, checkpointer, interrupt, parallel `InvalidUpdateError`, or Store-on-serve | ⚠️ No decision: needs_human | lgcov can't attribute this change safely: <reason>. Decide yourself; this is not a pass or a fail of the agent. | 0 | 0 | `needs_human` |
+| 17 | `unmeasured_root` | Drift root(s) no **observing** KPI/code check covers, under `fail-on: harmed-root` (even with a SHIP). Presence-only or upstream-only checks do not measure; the comment names why. | ⚠️ No decision: needs_human | Read the unmeasured root(s) and decide, or add a KPI/code check that observes their output or something downstream. `fail-on: harmed-root` never treats unmeasured drift as a pass. | 0 | 0 | `needs_human` |
+| 18 | `same_property_divergence` | Same-property branch scores diverge beyond MDE (`checks_same_property: true`) (T122) | ⚠️ No decision: needs_human | Same-property checks diverged beyond MDE (<divergence>). Decide yourself; divergence alone never fails the check. | 0 | 0 | `needs_human` |
+| 19 | `format_length_drift` | Response length drift (≥ +60%) **and** judge-only gains (T126) | ⚠️ No decision: needs_human | Format/length drifted with judge-only gains (<drift>). Decide yourself; length drift alone never fails the check. | 0 | 0 | `needs_human` |
+| 20 | `control_passed` | A pools negative control (`control: true`) passed (T123 v0) | ⚠️ No decision: needs_human | A negative control passed (<control_passed>). Decide yourself; v0 does not BLOCK on control passes (audit flag set). | 0 | 0 | `needs_human` |
+| 21 | `drift_not_enforced` | Drift, `fail-on: never`, no statistical verdict | ⚠️ No decision: needs_human | Read the drift table and decide. `fail-on: never` means lgcov won't fail this check on drift. | 0 | 0 | `needs_human` |
+| 22 | `advisory_drop_only` | No statistical verdict, and an advisory KPI dropped | ⚠️ No decision: needs_human | `<kpi>` dropped, but no KPI here can block yet. Decide yourself; `lgcov calibrate` is what lets its judge block. | 0 | 0 | `needs_human` |
+| 23 | `ship_advisory_drop` | SHIP, and an advisory KPI dropped | ⚠️ lgcov: SHIP (N blocking KPIs), advisory drop in `<kpi>` | Look at `<kpi>`: it dropped, but its judge is advisory and can't block this PR. | 0 | 0 | `pass` |
+| 24 | `nothing_ran` | Every node was served, so nothing re-ran; SHIP or no statistical verdict | 🟢 lgcov: every node served, nothing re-ran | Review as usual. lgcov measured nothing here: every node's code and masked input match the recording, so it was served. A change that reaches only a masked value, such as a run id or a message's usage, or a Store isn't seen. | 0 | 0 | `pass` |
+| 25 | `ship` | SHIP | 🟢 lgcov: SHIP (N blocking KPIs) | Review as usual. SHIP covers these KPIs on the recorded cases, nothing else. | 0 | 0 | `pass` |
+| 26 | `no_drift_no_kpi` | No drift, and no blocking KPI judged | 🟢 lgcov: no drift (no blocking KPI judged) | Review as usual. lgcov compared the recorded runs; it judged no KPI that can block. | 0 | 0 | `pass` |
 
 Under `fail-on: harmed-root`, roots whose covering checks ran and none failed (`no harm
-seen`) also land on row 24: that mode does not fail on them (pass / exit 0). Unmeasured
-roots use row 15 instead. Structural divergence (T122) adds an investigate note to the
-comment only and changes no row.
+seen`) also land on row 26: that mode does not fail on them (pass / exit 0). Unmeasured
+roots use row 17 instead. Structural divergence (T122) adds an investigate note to the
+comment only and changes no row. A human accept (row 13) is never a pass: the headline and
+covered KPI cells stay gray `accepted, not proven`, with approver and expiry
+`YYYY-MM-DD` (UTC). Legacy accept records without `expires_at` load as expired (row 12).
+`approved-by` still changes no headline, exit, or `verdict`.
 
 A run this PR removes from its cassettes gets a note naming it, and changes no row. Rows 4 and 5
 block on one case, with no false-alarm bound; [gate.md](gate.md) says why and how to
@@ -75,7 +80,13 @@ line under the next step, or says no blocking KPI was judged.
   lgcov reports what it found, and it neither blocks this merge nor approves this PR.
   `verdict` stays what it would be, so a would-be block reads `fail` with exit 0.
 - **`approved-by`** adds "Human approval" to the status line. It changes no headline, exit
-  code or `verdict`. On rows 9 to 15 the next step becomes the approver's call.
+  code or `verdict`, and never turns a run green. On undecided rows the next step becomes
+  the approver's call.
+- **A durable human accept** (`lgcov review approve`, `lgcov cassette accept`, or
+  `/lgcov accept`) stamps `accepted_at` / `expires_at` (default 30 days, max 90) on the
+  shared change-record Approval. While active, row 13 wins over green SHIP and over
+  `cassettes_edited`; covered KPI cells show gray `accepted, not proven`. When expired,
+  row 12 applies (`acceptance expired`); the INCONCLUSIVE switch can make that exit 1.
 - **A first adoption PR (row 2)** claims no SHIP: the status line and the KPI rows say "would
   SHIP", and the guarantee paragraph is left out.
 - **`ci-status`** adds "Other CI" to the status line. `failure` or `cancelled` puts "Fix the
@@ -83,14 +94,15 @@ line under the next step, or says no blocking KPI was judged.
 
 ## The green tick
 
-A composite Action can only pass or fail its check, so rows 9 to 17 exit 0 and GitHub shows
+A composite Action can only pass or fail its check, so rows 9 to 19 exit 0 and GitHub shows
 a green tick by default. That tick is not a pass. The comment says so in its next step, and
 the Action adds a `::warning` annotation whenever `verdict` is `needs_human`. To make rows 9
-to 11 fail the check instead, turn the switch on. Row 12 stays exit 0 either way, or a
-re-baseline could never land in its own PR: protect `cassette_dir` with CODEOWNERS if that
-needs a named reviewer. Rows 13 (`pools_edited`), 14 (`unsupported`) and 15 (`unmeasured_root`)
-stay exit 0: pool/lineage edits, unsafe attribution, and unmeasured drift under
-`fail-on: harmed-root` need a human and are never a pass.
+to 12 fail the check instead, turn the switch on. Row 13 (`accepted_not_proven`) and row 14
+(`cassettes_edited`) stay exit 0 either way, or a re-baseline / gray accept could never land
+in its own PR: protect `cassette_dir` with CODEOWNERS if that needs a named reviewer. Rows 15
+(`pools_edited`), 16 (`unsupported`) and 17 (`unmeasured_root`) stay exit 0: pool/lineage
+edits, unsafe attribution, and unmeasured drift under `fail-on: harmed-root` need a human and
+are never a pass.
 
 ## Passing approval and CI status
 

@@ -180,8 +180,11 @@ def test_cassettes_a_pr_edits_are_honoured_and_flagged(
     assert main(["cassette", "accept", "--all-drifted"]) == 0
     code, report, outputs = _ci(taxonomy=False)
     assert (code, outputs["verdict"]) == (0, "needs_human")
-    assert report.splitlines()[1] == "## ⚠️ No decision: needs_human"
+    # Accept stamps a shared expiry-bound record: gray accepted, not proven (never green).
+    assert report.splitlines()[1] == "## ⬜ lgcov: accepted, not proven"
     assert seen[-1].cassettes_edited
+    assert seen[-1].acceptance_status == "active"
+    assert "accepted, not proven" in report
     assert "⚠️ This PR changes `cassettes`, the expected outputs" in report
 
 
@@ -365,8 +368,9 @@ def test_a_clean_re_baseline_is_no_decision_and_can_land(gated: Path) -> None:
     for switch in (False, True):
         code, report, outputs = _ci(switch=switch)
         assert (code, outputs["verdict"]) == (0, "needs_human")
-        assert report.splitlines()[1] == NO_DECISION
-        assert "Read the cassette diff and decide" in report
+        # Exit 0 either way (like cassettes_edited); gray accept, not a pass.
+        assert report.splitlines()[1] == "## ⬜ lgcov: accepted, not proven"
+        assert "accepted, not proven" in report
         assert "code check failed" not in report
 
 

@@ -71,6 +71,15 @@ _ROWS: dict[str, tuple[str, str]] = {
         _NO_DECISION,
         "Read the KPI table, then merge on your own judgement or add the cases it asks for.",
     ),
+    "acceptance_expired": (
+        _NO_DECISION,
+        "acceptance expired. Re-accept with `lgcov review approve` or `lgcov cassette accept`, "
+        "or decide without relying on the old acceptance.",
+    ),
+    "accepted_not_proven": (
+        "⬜ lgcov: accepted, not proven",
+        "Accepted by {approver}; expires {expires}. This is not a statistical pass.",
+    ),
     "cassettes_edited": (
         _NO_DECISION,
         "Read the cassette diff and decide: this PR changed the expected outputs it is graded "
@@ -144,12 +153,23 @@ _FINDINGS = (
     "block",
     "policy_floor",
 )
-_SWITCHABLE = ("not_checked", "abstained", "inconclusive")  # the switch can make these fail
+_SWITCHABLE = (
+    "not_checked",
+    "abstained",
+    "inconclusive",
+    "acceptance_expired",
+)  # the switch can make these fail
 _INCONCLUSIVE_NOTE = (
     "This check exits 0 because INCONCLUSIVE does not block by default. That is not a pass."
 )
 _UNDECIDED = {  # each state a human decides, and what its exit 0 means
     **dict.fromkeys(_SWITCHABLE, _INCONCLUSIVE_NOTE),
+    "acceptance_expired": (
+        "This check exits 0 because an expired acceptance needs a human. That is not a pass."
+    ),
+    "accepted_not_proven": (
+        "This check exits 0 because a human accept is not a pass. That is not a pass."
+    ),
     "cassettes_edited": "This check exits 0 so that a re-baseline can land. That is not a pass.",
     "pools_edited": (
         "This check exits 0 because pool and lineage edits need a human. That is not a pass."
@@ -263,8 +283,13 @@ class Evidence:
     control_audit: bool = False  # T123: audit flag when a control passed
     inconclusive_blocks: bool = False  # the switch: an undecided run fails the check
     mode: Mode = "enforcing"
-    approved_by: tuple[str, ...] = ()  # recorded only
+    approved_by: tuple[str, ...] = ()  # recorded only; never turns a run green
     ci_status: CiStatus = ""
+    # Durable human accept (change-record Approval): never pass/green while active.
+    acceptance_status: Literal["", "active", "expired"] = ""
+    acceptance_approver: str = ""
+    acceptance_expires: str = ""  # UTC YYYY-MM-DD for the comment
+    acceptance_kpis: tuple[str, ...] = ()  # covered KPI cells to demote; empty = all SHIP cells
 
 
 @dataclass(frozen=True)
@@ -309,6 +334,10 @@ def _state(e: Evidence) -> str:
         return "abstained"
     if e.statistical == "INCONCLUSIVE":
         return "inconclusive"
+    if e.acceptance_status == "expired":
+        return "acceptance_expired"
+    if e.acceptance_status == "active":
+        return "accepted_not_proven"
     if e.cassettes_edited:
         return "cassettes_edited"
     if e.pools_edited:
@@ -383,6 +412,8 @@ def decide_action(e: Evidence) -> Action:
         "drift": e.format_length_drift,
         "control_passed": e.control_passed,
         "blocking": f"{e.k_gate} blocking KPI{'' if e.k_gate == 1 else 's'}",
+        "approver": _code((e.acceptance_approver,)) if e.acceptance_approver else "a reviewer",
+        "expires": e.acceptance_expires or "unknown",
     }
     headline, step = (text.format(**fill) for text in _ROWS[state])
     advisory = e.mode == "advisory"
