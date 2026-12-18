@@ -11,7 +11,7 @@ from fixtures.graphs import with_tools
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 from langgraph.graph import END, START, StateGraph
-from langgraph.types import Command
+from langgraph.types import Command, Send
 
 from examples.synthetic_agents.support import nested_graph
 from lgcov.cassette import Cassette, chat_parts, graph_shape, record
@@ -76,6 +76,109 @@ def test_command_goto_decides_from_recording() -> None:
     g.add_edge("b", END)
     graph = g.compile()
     assert _rows(graph, [record(graph, {"x": 0})])["a"].decides == "b"
+
+
+def test_nested_command_goto_decides_qualified() -> None:
+    """A: Command(goto="b") inside subgraph `sub` must decide `sub.b`."""
+
+    class S(TypedDict, total=False):
+        x: int
+
+    def a(state: S) -> Command:
+        return Command(goto="b", update={"x": 1})
+
+    def b(state: S) -> S:
+        return {"x": 2}
+
+    inner = StateGraph(S)
+    inner.add_node("a", a)
+    inner.add_node("b", b)
+    inner.add_edge(START, "a")
+    inner.add_edge("b", END)
+    outer = StateGraph(S)
+    outer.add_node("sub", inner.compile())
+    outer.add_edge(START, "sub")
+    outer.add_edge("sub", END)
+    graph = outer.compile()
+    by = _rows(graph, [record(graph, {"x": 0}, units=True)])
+    assert by["sub.a"].decides == "sub.b"
+
+
+def test_nested_router_without_targets_decides_qualified() -> None:
+    """B: routed dest when router has no targets must become `sub.b`."""
+
+    class S(TypedDict, total=False):
+        x: int
+
+    def a(state: S) -> S:
+        return {"x": 1}
+
+    def b(state: S) -> S:
+        return {"x": 2}
+
+    def route(state):  # no annotations — a Literal return would fill targets
+        return "b"
+
+    inner = StateGraph(S)
+    inner.add_node("a", a)
+    inner.add_node("b", b)
+    inner.add_edge(START, "a")
+    inner.add_conditional_edges("a", route)
+    inner.add_edge("b", END)
+    outer = StateGraph(S)
+    outer.add_node("sub", inner.compile())
+    outer.add_edge(START, "sub")
+    outer.add_edge("sub", END)
+    graph = outer.compile()
+    by = _rows(graph, [record(graph, {"x": 0}, units=True)])
+    assert by["sub.a"].decides == "sub.b"
+
+
+def test_nested_command_goto_end_stays_unprefixed() -> None:
+    """C: Command(goto=END) inside `sub` must decide `__end__`, not `sub.__end__`."""
+
+    class S(TypedDict, total=False):
+        x: int
+
+    def a(state: S) -> Command:
+        return Command(goto=END, update={"x": 1})
+
+    inner = StateGraph(S)
+    inner.add_node("a", a)
+    inner.add_edge(START, "a")
+    outer = StateGraph(S)
+    outer.add_node("sub", inner.compile())
+    outer.add_edge(START, "sub")
+    outer.add_edge("sub", END)
+    graph = outer.compile()
+    decides = _rows(graph, [record(graph, {"x": 0}, units=True)])["sub.a"].decides
+    assert "__end__" in decides
+    assert "sub.__end__" not in decides
+
+
+def test_nested_command_send_decides_qualified() -> None:
+    """Send inside subgraph: {"send": "b"} must decide `sub.b`."""
+
+    class S(TypedDict, total=False):
+        x: int
+
+    def a(state: S) -> Command:
+        return Command(goto=[Send("b", {"x": 1})])
+
+    def b(state: S) -> S:
+        return {"x": 10}
+
+    inner = StateGraph(S)
+    inner.add_node("a", a)
+    inner.add_node("b", b)
+    inner.add_edge(START, "a")
+    inner.add_edge("b", END)
+    outer = StateGraph(S)
+    outer.add_node("sub", inner.compile())
+    outer.add_edge(START, "sub")
+    outer.add_edge("sub", END)
+    graph = outer.compile()
+    assert _rows(graph, [record(graph, {"x": 0}, units=True)])["sub.a"].decides == "sub.b"
 
 
 def test_nested_graph_container_and_classify_decides() -> None:
