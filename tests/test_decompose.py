@@ -84,7 +84,7 @@ def test_nested_command_goto_decides_qualified() -> None:
     class S(TypedDict, total=False):
         x: int
 
-    def a(state: S) -> Command:
+    def a(state: S) -> Command[Any]:
         return Command(goto="b", update={"x": 1})
 
     def b(state: S) -> S:
@@ -116,7 +116,7 @@ def test_nested_router_without_targets_decides_qualified() -> None:
     def b(state: S) -> S:
         return {"x": 2}
 
-    def route(state):  # no annotations — a Literal return would fill targets
+    def route(state: Any):  # type: ignore[no-untyped-def]  # no return type: Literal fills targets
         return "b"
 
     inner = StateGraph(S)
@@ -140,7 +140,7 @@ def test_nested_command_goto_end_stays_unprefixed() -> None:
     class S(TypedDict, total=False):
         x: int
 
-    def a(state: S) -> Command:
+    def a(state: S) -> Command[Any]:
         return Command(goto=END, update={"x": 1})
 
     inner = StateGraph(S)
@@ -162,7 +162,7 @@ def test_nested_command_send_decides_qualified() -> None:
     class S(TypedDict, total=False):
         x: int
 
-    def a(state: S) -> Command:
+    def a(state: S) -> Command[Any]:
         return Command(goto=[Send("b", {"x": 1})])
 
     def b(state: S) -> S:
