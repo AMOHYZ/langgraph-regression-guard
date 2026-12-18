@@ -172,6 +172,7 @@ from lgcov.coverage import (
     node_floor_miss,
     snapshot_coverage,
 )
+from lgcov.decompose import decompose, graph_routers, render
 from lgcov.draft import Drafter, approve, as_doc, draft, parse_traces, to_yaml
 from lgcov.drift_gate import (
     FailOn,
@@ -304,7 +305,7 @@ from lgcov.search_stub import (
     write_grounding,
 )
 from lgcov.slices import Group, group_kpis, groups_exit, render_groups
-from lgcov.snapshot import Edge, GraphSnapshot, snapshot_from_compiled
+from lgcov.snapshot import Edge, GraphSnapshot, node_tools, snapshot_from_compiled
 from lgcov.synthetic import (
     Agent,
     Case,
@@ -5051,6 +5052,58 @@ def _lint_cmd(argv: list[str]) -> int:
     return 1 if args.strict and any(f.severity == "warn" for f in found) else 0
 
 
+def _decompose_cmd(argv: list[str]) -> int:
+    """One row per node: facts, decides, today's checks. Exit 0 on success."""
+    ap = argparse.ArgumentParser(prog="lgcov decompose")
+    ap.add_argument("target", nargs="?", help="<file.py>:<attr> or folder with graph.py")
+    ap.add_argument("--config", default=DEFAULT_CONFIG, help="lgcov.yaml (optional)")
+    ap.add_argument("--cassette-dir", help="overrides cassette_dir")
+    ap.add_argument("--taxonomy", help="taxonomy.yaml; overrides taxonomy_path")
+    args = ap.parse_args(argv)
+    folder = Path(args.target) if args.target and Path(args.target).is_dir() else None
+    if folder is not None:
+        tax = folder / "taxonomy.yaml"
+        entry = f"{folder / 'graph.py'}:graph"
+        cassettes = args.cassette_dir or str(folder / "cassettes")
+        taxonomy = args.taxonomy or (str(tax) if tax.is_file() else None)
+    else:
+        try:
+            o = {
+                "graph_entrypoint": args.target,
+                "cassette_dir": args.cassette_dir,
+                "taxonomy_path": args.taxonomy,
+            }
+            cfg = load_config(args.config, o)
+        except (OSError, ValueError) as exc:
+            print(f"lgcov decompose: invalid config: {exc}", file=sys.stderr)
+            return EXIT_ERROR
+        entry, cassettes, taxonomy = cfg.graph_entrypoint, cfg.cassette_dir, cfg.taxonomy_path
+    try:
+        graph = _load_graph(entry)
+        specs = load_taxonomy(taxonomy).kpi_specs if taxonomy else None
+    except Exception as exc:
+        return _harness_error("lgcov decompose", "cannot load the graph or the taxonomy", exc)
+    baseline, runs = Path(cassettes) / "baseline.json", None
+    if baseline.is_file():
+        try:
+            runs = _load_runs(str(baseline))
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            return _harness_error("lgcov decompose", "cannot read baseline", exc)
+    rows = decompose(
+        snapshot_from_compiled(graph),
+        graph_routers(graph),
+        node_tools(graph),
+        graph_shape(graph),
+        runs,
+        specs,
+        chat_parts(graph)[1],
+    )
+    print(render(rows, specs), end="")
+    if runs is None:
+        print(f"No {baseline}: writes and recorded decides skipped.")
+    return 0
+
+
 def _selfcheck_cmd(argv: list[str]) -> int:
     """T074: run the harness on fixtures whose outcome is known; a mismatch is a lgcov bug."""
     ap = argparse.ArgumentParser(prog="lgcov selfcheck")
@@ -5210,6 +5263,8 @@ def _command(argv: list[str]) -> int | None:
         return _selfcheck_cmd(argv[1:])
     if argv[:1] == ["lint"]:
         return _lint_cmd(argv[1:])
+    if argv[:1] == ["decompose"]:
+        return _decompose_cmd(argv[1:])
     if argv[:1] == ["judge"]:
         return _judge_cmd(argv[1:])
     if argv[:1] == ["calibrate"]:
@@ -5360,6 +5415,7 @@ commands:
   snapshot          print the graph's nodes and edges as a JSON snapshot
   coverage          coverage of the recorded runs, and its trend against main
   lint              check the graph's shape before anything runs
+  decompose         one row per node: facts, decides, and today's checks
   judge             run the taxonomy's judges k times per case
   calibrate         compare each judge with human labels and set its band
   review override   override a judge's verdict on one case

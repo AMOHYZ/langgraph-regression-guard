@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`lgcov decompose`.** One row per node: facts, decides (routers / recorded `goto`), and today's KPIs. Folder form matches `lint`. No baseline: exit 0 with graph facts plus a missing-baseline line.
 - **Lock bump.** `uv.lock` resolves langgraph **1.3.3**, langgraph-checkpoint **4.4.0**,
   langgraph-sdk **0.4.17**, and new sdk dep **meteorjson 3.13.0** (was langgraph 1.2.25 /
   checkpoint 4.3.0 / sdk 0.4.8). langchain-core stays **1.9.0**. `pyproject.toml` lower
