@@ -1,7 +1,5 @@
 """T324: pure rows for `lgcov decompose` — facts, decides, today's checks."""
 
-# ruff: noqa: E501  # intentionally dense for the T324 LOC budget
-
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
@@ -27,10 +25,15 @@ class NodeRow:
     checks: str
 
 
-# fmt: off
 def graph_routers(graph: Any, prefix: str = "") -> tuple[Router, ...]:
     found = [
-        Router(r.name, f"{prefix}{r.source}", None if r.targets is None else tuple(t if t in _SKIP else f"{prefix}{t}" for t in r.targets))
+        Router(
+            r.name,
+            f"{prefix}{r.source}",
+            None
+            if r.targets is None
+            else tuple(t if t in _SKIP else f"{prefix}{t}" for t in r.targets),
+        )
         for r in routers_of(graph)
     ]
     for name, spec in getattr(graph, "nodes", {}).items():
@@ -53,6 +56,14 @@ def _walk(shape: Mapping[str, object], prefix: str = "") -> list[tuple[str, Mapp
     return out
 
 
+def _qualify(node: str, dests: set[str]) -> set[str]:
+    """Prefix local destinations under a nested unit (`sub.a` → `sub.b`); leave END alone."""
+    if "." not in node:
+        return dests
+    prefix = node.rsplit(".", 1)[0] + "."
+    return {d if d in _SKIP else f"{prefix}{d}" for d in dests}
+
+
 def decompose(
     snapshot: GraphSnapshot,
     routers: Sequence[Router],
@@ -63,22 +74,27 @@ def decompose(
     chat_by_node: Mapping[str, Sequence[str]] | None = None,
 ) -> tuple[NodeRow, ...]:
     """One row per node (incl. nested paths), sorted by name."""
-    walked = _walk(shape) if shape is not None else [(n, {}) for n in sorted(snapshot.nodes - _SKIP)]
+    walked = (
+        _walk(shape) if shape is not None else [(n, {}) for n in sorted(snapshot.nodes - _SKIP)]
+    )
     writes: dict[str, set[str]] = {}
     routed: dict[str, set[str]] = {}
     gotos: dict[str, set[str]] = {}
 
     def bag(items: Sequence[Any] | None) -> set[str]:
-        return {str(i["send"]) if isinstance(i, Mapping) and "send" in i else str(i) for i in items or ()}
+        return {
+            str(i["send"]) if isinstance(i, Mapping) and "send" in i else str(i)
+            for i in items or ()
+        }
 
     for run in runs or ():
         for step in with_units(run.steps):
             if isinstance(step.output, Mapping):
                 writes.setdefault(step.node, set()).update(map(str, step.output))
             if step.routed is not None:
-                routed.setdefault(step.node, set()).update(bag(step.routed))
+                routed.setdefault(step.node, set()).update(_qualify(step.node, bag(step.routed)))
             if step.goto is not None:
-                gotos.setdefault(step.node, set()).update(bag(step.goto))
+                gotos.setdefault(step.node, set()).update(_qualify(step.node, bag(step.goto)))
     chat, kpis = chat_by_node or {}, list(kpi_specs or ())
     rows: list[NodeRow] = []
     for name, body in walked:
@@ -98,7 +114,14 @@ def decompose(
             if r.source == name:
                 decided.update(r.targets if r.targets is not None else routed.get(name, ()))
         check = ", ".join(f"{s.name} ({s.judge})" for s in kpis if s.node == name)
-        rows.append(NodeRow(name, "; ".join(parts) or _EMPTY, " | ".join(sorted(decided)) or _EMPTY, check or _EMPTY))
+        rows.append(
+            NodeRow(
+                name,
+                "; ".join(parts) or _EMPTY,
+                " | ".join(sorted(decided)) or _EMPTY,
+                check or _EMPTY,
+            )
+        )
     return tuple(sorted(rows, key=lambda r: r.name))
 
 
@@ -114,6 +137,7 @@ def render(rows: Sequence[NodeRow], kpi_specs: Sequence[KPISpec] | None = None) 
     names = {r.name for r in rows}
     orphans = [s for s in kpi_specs or () if s.node not in names]
     if orphans:
-        out.append("KPI with no matching row: " + ", ".join(f"{s.name} (node {s.node})" for s in orphans))
+        out.append(
+            "KPI with no matching row: " + ", ".join(f"{s.name} (node {s.node})" for s in orphans)
+        )
     return "\n".join(out) + "\n"
-# fmt: on

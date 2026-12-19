@@ -1,6 +1,6 @@
 # `lgcov decompose`: what each node decides, and what to check (design, T324)
 
-**Status: ruled on 18 December 2026** (section 7). Nothing is built yet.
+**Status: table built in #324** (section 7). Ruled on 18 December 2026.
 
 **How it was checked.** Read and run on 18 December 2026 at `21709db` (langgraph 1.3.3): the demo
 agent, three synthetic agents, the recordings under `tests/fixtures/`, and one throwaway graph with
@@ -111,5 +111,5 @@ part to test.
    this answers "what is there".
 2. **Facts, not a single role per node.**
 3. **No recording yet:** run on the graph alone and say what is missing.
-4. `--draft`** writes into the T106 file,** so there is one approval path.
+4. **`--draft` writes into the T106 file,** so there is one approval path.
 5. **PR 1 waits for T328's before/after table.** No user has asked for this; it came from a course.
