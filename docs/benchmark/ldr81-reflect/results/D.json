@@ -2,25 +2,31 @@
   "kpis": [
     {
       "name": "reflect_not_fallback",
-      "verdict": "INCONCLUSIVE",
-      "delta_hat": null,
-      "ci": null,
-      "mde": null,
-      "n_star": null,
+      "verdict": "SHIP",
+      "delta_hat": 0.0,
+      "ci": [
+        -0.04934977939638606,
+        0.04934977939638603
+      ],
+      "mde": 0.0,
+      "n_star": 74,
       "ni_n_star": null,
-      "q": null,
-      "p_adj": null
+      "q": 1.0,
+      "p_adj": 1.0
     },
     {
       "name": "reflect_not_example_copy",
-      "verdict": "INCONCLUSIVE",
-      "delta_hat": null,
-      "ci": null,
-      "mde": null,
-      "n_star": null,
+      "verdict": "SHIP",
+      "delta_hat": 0.0,
+      "ci": [
+        -0.04934977939638606,
+        0.04934977939638603
+      ],
+      "mde": 0.0,
+      "n_star": 74,
       "ni_n_star": null,
-      "q": null,
-      "p_adj": null
+      "q": 1.0,
+      "p_adj": 1.0
     }
   ],
   "nodes": [

@@ -1,8 +1,8 @@
 Run `lgcov guard --record` to record this candidate on the ledger.
 | KPI | n | base | PR | Δ (95% CI) | p adj. | δ | MDE | N* | verdict | root |
 |---|---|---|---|---|---|---|---|---|---|---|
-| reflect_not_fallback | 0 | — | — | — | — | 0.05 | — | — | ⚠️ INCONCLUSIVE (no pairs) | — |
-| reflect_not_example_copy (advisory) | 0 | — | — | — | — | 0.05 | — | — | ⚠️ INCONCLUSIVE (no pairs) | — |
+| reflect_not_fallback | 74 | 100% | 100% | +0.00 [-0.05, +0.05] | 1.000 | 0.05 | — | 74 | 🟢 SHIP | — |
+| reflect_not_example_copy (advisory) | 74 | 100% | 100% | +0.00 [-0.05, +0.05] | 1.000 | 0.05 | — | 74 | 🟢 SHIP | — |
 
 A/A: not measured
 
