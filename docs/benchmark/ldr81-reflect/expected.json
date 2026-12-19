@@ -1,0 +1,22 @@
+{
+  "n": 74,
+  "note": "Qualitative expectations, committed before any model run. Rates come later from the Mac recording.",
+  "candidates": {
+    "A": {
+      "prompt": "docs/benchmark/proposals/ldr81-reflect-on-summary.prompt.txt",
+      "expect": "Overlay stays needs_human. Root is reflect_on_summary. The example still contains the advisory placeholder, so that KPI may stay weak."
+    },
+    "B": {
+      "prompt": "docs/benchmark/proposals/ldr81-reflect-on-summary-control.prompt.txt",
+      "expect": "Control: base prompt plus one extra space. Overlay stays needs_human. Any KPI move is noise. INCONCLUSIVE is a finding."
+    },
+    "C": {
+      "prompt": "docs/benchmark/proposals/ldr81-reflect-on-summary-no-format.prompt.txt",
+      "expect": "FORMAT and EXAMPLE deleted. Expect more JSON misses, more fallback queries, and a higher blocking fail rate than base."
+    },
+    "D": {
+      "prompt": "docs/benchmark/proposals/ldr81-reflect-on-summary-concrete.prompt.txt",
+      "expect": "FORMAT kept, EXAMPLE deleted, both keys requested, topic named, ask what the summary does not answer. Why no example: a concrete example can be copied and neither KPI would catch it."
+    }
+  }
+}

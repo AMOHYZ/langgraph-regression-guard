@@ -657,6 +657,31 @@ One row per upstream agent PR. **source** is the guard PR that holds the committ
 [^t296-90-labels]: [`gemini-fullstack-90.yaml`](benchmark/gemini-fullstack-90.yaml) `labels_source: agent-majority-8`, `labels_reviewed: pending-human`.
 [^t296-judge]: No committed config or run log records a judge-call count of 0 for these rows. Narrative says a judge on a real PR was not measured and `report_claims_supported` was **Not judged** — not used as a zero count.
 
+## Reflection prompt before/after
+
+Numbers after `bash scripts/record-t328.sh` on a Mac with local Ollama `llama3.2`. This page holds a placeholder until that run. One agent (`local-deep-researcher` at `24db21f`), one node (`reflect_on_summary`), loop count 0, DuckDuckGo snippets, no full pages, prompts written for this table. Expected qualitative outcomes are in [`benchmark/ldr81-reflect/expected.json`](benchmark/ldr81-reflect/expected.json).
+
+| candidate | KPI | fail rate before → after | delta (95% CI) | verdict | root node | recommended action |
+|---|---|---|---|---|---|---|
+| A (#81 head Task rewrite) | `reflect_not_fallback` | pending | pending | pending | pending | pending |
+| A | `reflect_not_example_copy` | pending | pending | pending | pending | pending |
+| B (base prompt + one extra space) | `reflect_not_fallback` | pending | pending | pending | pending | pending |
+| B | `reflect_not_example_copy` | pending | pending | pending | pending | pending |
+| C (FORMAT and EXAMPLE deleted) | `reflect_not_fallback` | pending | pending | pending | pending | pending |
+| C | `reflect_not_example_copy` | pending | pending | pending | pending | pending |
+| D (FORMAT kept, no example) | `reflect_not_fallback` | pending | pending | pending | pending | pending |
+| D | `reflect_not_example_copy` | pending | pending | pending | pending | pending |
+
+At n=74 each fail count is `round(74 × rate)` from the `--optimiser-proposal` pass-rate percents, shown as counts (for example 9/74 → 10/74). Overlay state stays `needs_human`.
+
+### How to read it
+
+- **SHIP** means "not worse by more than 5 points". It does not mean "better".
+- **B** shows the noise. It can come out **INCONCLUSIVE**; that is a finding, not a failure. If B moves as much as D, D shows nothing.
+- If the base prompt never falls back, D has nothing to improve. Say so.
+
+Limits: one agent, one node, one local model, one run per candidate, search snippets only.
+
 ## Rounds
 
 A [benchmark round](benchmark-rounds.md) locks a run's commits and cases, and an exposure ledger records which cases each candidate has seen. `lgcov round check` fails if a locked SHA moved or a case was already exposed to that candidate in another round. [The #163 round](benchmark/rounds/t101-163/lgcov-round.yaml) is locked retroactively: its runs came first.
