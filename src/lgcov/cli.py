@@ -3206,6 +3206,11 @@ def _propose_cmd(argv: list[str]) -> int:
     ap.add_argument("--fail-on-inconclusive", action="store_true", help=_INCONCLUSIVE_HELP)
     ap.add_argument("--graph", help="<file.py>:<attr>; overrides graph_entrypoint")
     ap.add_argument("--cassette-dir", help="overrides cassette_dir")
+    ap.add_argument(
+        "--budget-seconds",
+        type=_budget_arg,
+        help="stop starting live node calls past this; default: the tier's (90 s on pr)",
+    )
     args = ap.parse_args(argv)
     overlay = bool(args.node or args.prompt)
     if bool(args.ref) == overlay:
@@ -3303,6 +3308,7 @@ def _propose_cmd(argv: list[str]) -> int:
         ci_args = _propose_ci_args(
             fail_on=args.fail_on,
             fail_on_inconclusive=args.fail_on_inconclusive,
+            budget_seconds=args.budget_seconds,
             config=args.config,
             taxonomy=args.taxonomy or cfg.taxonomy_path,
             bands=args.bands,
@@ -3355,6 +3361,10 @@ def _propose_cmd(argv: list[str]) -> int:
             fail_on=args.fail_on,
             kpi_block=kpi_block,
         )
+        if result.not_checked:
+            why = "budget hit" if result.timing and result.timing.budget_hit else "diverged"
+            reasons = (*reasons, f"not checked ({why}): {', '.join(result.not_checked)}")
+            state = "needs_human" if state == "eligible" else state
         k_gate_value = 1 if args.optimiser_proposal else max(result.gate.k_gate, now.k_gate, 1)
         report = ProposeReport(
             kpis=kpis,

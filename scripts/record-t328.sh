@@ -150,6 +150,7 @@ if len(kept) < 74:
 doc["runs"] = kept[:74]
 path.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 PY
+cp "$WORK/cassettes/baseline.json" "$LOGDIR/baseline-$STAMP.json"  # local only, gitignored
 
 HEAD="$(git -C "$WORK" rev-parse HEAD)"
 cat > "$WORK/lgcov-round.yaml" <<EOF
@@ -185,13 +186,13 @@ for name in A B C D; do
   echo "Propose $name (one run, no retry)..."
   set +e
   lgcov propose --node reflect_on_summary --prompt "$WORK/prompts/${name}.prompt.txt" \
-    --optimiser-proposal > "$RESULTS/${name}.json" 2> "$RESULTS/${name}.gate.md"
+    --optimiser-proposal --budget-seconds 7200 > "$RESULTS/${name}.json" 2> "$RESULTS/${name}.gate.md"
   code=$?
   set -e
   echo "candidate $name exit $code"
 done
 
-ollama list > "$RESULTS/ollama-list.txt"
+ollama list | awk 'NR==1 || /^llama3\.2/' > "$RESULTS/ollama-list.txt"
 python3 - "$RESULTS" "$WORK/cassettes/baseline.json" "$WORK/cassettes/timer.json" <<'PY'
 import hashlib, json, sys
 from pathlib import Path
@@ -242,4 +243,8 @@ for name in "ABCD":
 PY
 
 echo "RESULTS=$RESULTS"
+for name in A B C D; do
+  grep -q '^| reflect_not_fallback | 74 |' "$RESULTS/${name}.gate.md" \
+    || die "INVALID: candidate $name did not judge all 74 cases. Do not use these results."
+done
 echo "Done. Table numbers are in $RESULTS; this script does not commit or push."
