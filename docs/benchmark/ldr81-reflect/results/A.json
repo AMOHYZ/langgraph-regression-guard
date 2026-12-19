@@ -1,0 +1,39 @@
+{
+  "kpis": [
+    {
+      "name": "reflect_not_fallback",
+      "verdict": "INCONCLUSIVE",
+      "delta_hat": null,
+      "ci": null,
+      "mde": null,
+      "n_star": null,
+      "ni_n_star": null,
+      "q": null,
+      "p_adj": null
+    },
+    {
+      "name": "reflect_not_example_copy",
+      "verdict": "INCONCLUSIVE",
+      "delta_hat": null,
+      "ci": null,
+      "mde": null,
+      "n_star": null,
+      "ni_n_star": null,
+      "q": null,
+      "p_adj": null
+    }
+  ],
+  "nodes": [
+    {
+      "id": "reflect_on_summary",
+      "label": "root"
+    }
+  ],
+  "state": "needs_human",
+  "reasons": [
+    "root drift on reflect_on_summary",
+    "candidate not locked"
+  ],
+  "exposure_recorded": false,
+  "k_gate": 1
+}

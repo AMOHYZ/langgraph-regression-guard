@@ -1,0 +1,40 @@
+{
+  "kpis": [
+    {
+      "name": "reflect_not_fallback",
+      "verdict": "INCONCLUSIVE",
+      "delta_hat": 0.0,
+      "ci": [
+        0.0,
+        0.0
+      ],
+      "mde": 0.0,
+      "n_star": 74,
+      "ni_n_star": null,
+      "q": 0.013513513513513514,
+      "p_adj": 1.0
+    },
+    {
+      "name": "reflect_not_example_copy",
+      "verdict": "INCONCLUSIVE",
+      "delta_hat": 0.0,
+      "ci": [
+        0.0,
+        0.0
+      ],
+      "mde": 0.0,
+      "n_star": 74,
+      "ni_n_star": null,
+      "q": 0.013513513513513514,
+      "p_adj": 1.0
+    }
+  ],
+  "nodes": [],
+  "state": "needs_human",
+  "reasons": [
+    "inconclusive KPI",
+    "candidate not locked"
+  ],
+  "exposure_recorded": false,
+  "k_gate": 1
+}
