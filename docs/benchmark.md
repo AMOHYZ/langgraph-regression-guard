@@ -657,6 +657,44 @@ One row per upstream agent PR. **source** is the guard PR that holds the committ
 [^t296-90-labels]: [`gemini-fullstack-90.yaml`](benchmark/gemini-fullstack-90.yaml) `labels_source: agent-majority-8`, `labels_reviewed: pending-human`.
 [^t296-judge]: No committed config or run log records a judge-call count of 0 for these rows. Narrative says a judge on a real PR was not measured and `report_claims_supported` was **Not judged** — not used as a zero count.
 
+## Reflection prompt before/after
+
+Numbers from the Mac recording committed under [`benchmark/ldr81-reflect/results/`](benchmark/ldr81-reflect/results/) (T328 / T341, n=74 per candidate). One agent (`local-deep-researcher` at `24db21f`), one node (`reflect_on_summary`), loop count 0, DuckDuckGo snippets, no full pages, prompts written for this table. Expected qualitative outcomes are in [`benchmark/ldr81-reflect/expected.json`](benchmark/ldr81-reflect/expected.json). Local model in `ollama-list.txt` is `llama3.2:latest` (digest `a80c4f17acd5`). Fail counts below are `[base_fails, pr_fails]` from each `*.counts.json`. Delta and the 95% CI are the gate table's displayed values. Overlay JSON `state` is `needs_human` on every candidate.
+
+**B's KPIs did not move, but one extra space was still labelled root drift on reflect_on_summary.** Both B KPIs stay 0/74 → 0/74 fails (`B.counts.json` `[0, 0]` and `[0, 0]`), Δ +0.00 [−0.05, +0.05], gate SHIP.
+
+Base never falls back (`reflect_not_fallback` 0/74 on every candidate's base side), so D has nothing to improve on that KPI. Base also never fails `reflect_not_example_copy` (0/74), so D has nothing to improve on that KPI either.
+
+The base prompt had 0/74 failures on both KPIs, so this test cannot show an improvement. C is a deliberately obvious break.
+
+| candidate | KPI | fail rate before → after | delta (95% CI) | verdict | root node | recommended action |
+|---|---|---|---|---|---|---|
+| A (#81 head Task rewrite) | `reflect_not_fallback` | 0/74 → 0/74 | +0.00 [−0.05, +0.05] | SHIP | `reflect_on_summary` | no KPI regression; human review (root drift) |
+| A | `reflect_not_example_copy` | 0/74 → 0/74 | +0.00 [−0.05, +0.05] | SHIP | `reflect_on_summary` | no KPI regression; human review (root drift) |
+| B (base prompt + one extra space) | `reflect_not_fallback` | 0/74 → 0/74 | +0.00 [−0.05, +0.05] | SHIP | `reflect_on_summary` | no KPI regression; human review (root drift) |
+| B | `reflect_not_example_copy` | 0/74 → 0/74 | +0.00 [−0.05, +0.05] | SHIP | `reflect_on_summary` | no KPI regression; human review (root drift) |
+| C (FORMAT and EXAMPLE deleted) | `reflect_not_fallback` | 0/74 → 68/74 | −0.92 [−0.96, −0.82] | BLOCK | `reflect_on_summary` | BLOCK: do not ship this prompt; overlay stays `needs_human` |
+| C | `reflect_not_example_copy` | 0/74 → 0/74 | +0.00 [−0.05, +0.05] | SHIP | `reflect_on_summary` | BLOCK on the blocking KPI: do not ship this prompt; overlay stays `needs_human` |
+| D (FORMAT kept, no example) | `reflect_not_fallback` | 0/74 → 0/74 | +0.00 [−0.05, +0.05] | SHIP | `reflect_on_summary` | no KPI regression; human review (root drift) |
+| D | `reflect_not_example_copy` | 0/74 → 0/74 | +0.00 [−0.05, +0.05] | SHIP | `reflect_on_summary` | no KPI regression; human review (root drift) |
+
+Sources: fail counts from `A.counts.json`, `B.counts.json`, `C.counts.json`, `D.counts.json`. Gate pass percents agree (100% → 100% is 0/74 fail; C `reflect_not_fallback` 100% → 8% is 0/74 → 68/74, and `C.gate.md` also says "new failure: reflect_not_fallback on 68 of 74 cases"). JSON CI for the SHIP rows is `[-0.04934977939638606, 0.04934977939638603]`; the table uses the gate's displayed `[−0.05, +0.05]`. JSON CI for C `reflect_not_fallback` is `[-0.9623101498061741, -0.8242206935907241]` (`delta_hat` `-0.918918918918919`); the table uses the gate's displayed `−0.92 [−0.96, −0.82]`. Every candidate JSON has `"state": "needs_human"` and `nodes: [{ "id": "reflect_on_summary", "label": "root" }]`, with reasons `root drift on reflect_on_summary` and `candidate not locked`. KPI SHIP does not lift the overlay.
+
+Compared with [`benchmark/ldr81-reflect/expected.json`](benchmark/ldr81-reflect/expected.json):
+
+- **A.** Predicted overlay `needs_human`: **match**. Predicted root `reflect_on_summary`: **match**. Predicted the advisory KPI may stay weak: the files show `reflect_not_example_copy` 0/74 → 0/74 fails and SHIP, so that KPI is not weak on this run. "May" is a hedge, so this is **not** marked wrong. A's prompt does contain `[specific technology]` (line 23 of `docs/benchmark/proposals/ldr81-reflect-on-summary.prompt.txt`). The model copied it 0/74 times (`reflect_not_example_copy` 0/74 from `A.counts.json`).
+- **B.** Predicted overlay `needs_human`: **match**. Predicted any KPI move is noise: B's KPIs did not move, so a noisy move was not observed (**not checked** as a move). Predicted INCONCLUSIVE is a finding: B's gate verdict is SHIP, not INCONCLUSIVE; the prediction did not require INCONCLUSIVE, so this is **not** marked wrong.
+- **C.** Predicted a higher blocking fail rate than base: **match** (0/74 → 68/74, BLOCK). Predicted more fallback queries: **match** (`reflect_not_fallback` 68 PR fails). Predicted more JSON misses: **not checked** (the result files have no JSON-miss count).
+- **D.** `expected.json` describes the prompt and states no numeric fail rate. Prompt contents were **not checked** from these result files. Files show both KPIs 0/74 → 0/74, SHIP, overlay `needs_human`, JSON root `reflect_on_summary`. Base fail is 0/74, so D has nothing to improve. Fail-rate prediction: **not checked** (none stated).
+
+### How to read it
+
+- **SHIP** means "not worse by more than 5 points". It does not mean "better".
+- **B** shows the noise. It can come out **INCONCLUSIVE**; that is a finding, not a failure. If B moves as much as D, D shows nothing.
+- If the base prompt never falls back, D has nothing to improve. Say so.
+
+Limits: one agent, one node, one local model, one run per candidate, search snippets only. The first run (54bd8f3) was invalid because propose stopped at its 90 s budget (T341). It was rerun with the fix.
+
 ## Rounds
 
 A [benchmark round](benchmark-rounds.md) locks a run's commits and cases, and an exposure ledger records which cases each candidate has seen. `lgcov round check` fails if a locked SHA moved or a case was already exposed to that candidate in another round. [The #163 round](benchmark/rounds/t101-163/lgcov-round.yaml) is locked retroactively: its runs came first.

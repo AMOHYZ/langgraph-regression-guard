@@ -1,0 +1,5 @@
+graph_entrypoint: graph.py:graph
+cassette_dir: cassettes
+taxonomy_path: taxonomy.yaml
+gate:
+  advisory_kpis: [reflect_not_example_copy]

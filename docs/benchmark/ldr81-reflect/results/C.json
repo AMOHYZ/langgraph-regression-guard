@@ -1,0 +1,45 @@
+{
+  "kpis": [
+    {
+      "name": "reflect_not_fallback",
+      "verdict": "BLOCK",
+      "delta_hat": -0.918918918918919,
+      "ci": [
+        -0.9623101498061741,
+        -0.8242206935907241
+      ],
+      "mde": 0.08889684323156191,
+      "n_star": 1,
+      "ni_n_star": null,
+      "q": 74.0,
+      "p_adj": 6.776263578034403e-21
+    },
+    {
+      "name": "reflect_not_example_copy",
+      "verdict": "SHIP",
+      "delta_hat": 0.0,
+      "ci": [
+        -0.04934977939638606,
+        0.04934977939638603
+      ],
+      "mde": 0.0,
+      "n_star": 74,
+      "ni_n_star": null,
+      "q": 1.0,
+      "p_adj": 1.0
+    }
+  ],
+  "nodes": [
+    {
+      "id": "reflect_on_summary",
+      "label": "root"
+    }
+  ],
+  "state": "needs_human",
+  "reasons": [
+    "root drift on reflect_on_summary",
+    "candidate not locked"
+  ],
+  "exposure_recorded": false,
+  "k_gate": 1
+}

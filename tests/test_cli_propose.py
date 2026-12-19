@@ -279,3 +279,22 @@ def test_xor_ref_and_overlay(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     prompt.write_text(FRIENDLY, encoding="utf-8")
     with pytest.raises(SystemExit):
         lgcov_main(["propose", "--ref", head, "--node", "respond", "--prompt", str(prompt)])
+
+
+def test_budget_hit_is_named_and_budget_seconds_lifts_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """T341: a spent budget left cases unjudged, and the JSON didn't say so."""
+    graph = DEMO_GRAPH.read_text(encoding="utf-8") + "\nrespond.system_prompt = SYSTEM_PROMPT\n"
+    head = _locked_base(tmp_path, monkeypatch, graph)
+    _lock(head)
+    prompt = tmp_path / "prompt.txt"
+    prompt.write_text(FRIENDLY, encoding="utf-8")
+    argv = ["propose", "--node", "respond", "--prompt", str(prompt), "--budget-seconds"]
+    capsys.readouterr()
+    lgcov_main([*argv, "0"])
+    stopped = json.loads(capsys.readouterr().out)
+    assert any(r.startswith("not checked (budget hit): ") for r in stopped["reasons"])
+    lgcov_main([*argv, "3600"])
+    full = json.loads(capsys.readouterr().out)
+    assert not any(r.startswith("not checked") for r in full["reasons"])
