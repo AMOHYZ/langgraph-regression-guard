@@ -3694,8 +3694,9 @@ def _propose_cmd(argv: list[str]) -> int:
                 {
                     s.kpi
                     for s in result.kpi_stats
-                    if s.new_failures or (s.blocking and s.decision == "BLOCK")
+                    if s.blocking and (s.new_failures or s.decision == "BLOCK")
                 }
+                | {f.kpi for f in result.gate.hidden_failures}
             )
         )
         state, reasons = resolve_state(
