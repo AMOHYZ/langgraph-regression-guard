@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import importlib
 import json
+import os
+import shutil
 import sys
+import tempfile
 from importlib.machinery import ModuleSpec
 from importlib.util import spec_from_file_location
 from pathlib import Path
@@ -11,15 +15,21 @@ from types import ModuleType
 
 import pytest
 from test_cli_propose import (
+    BASELINE,
     CONCISE,
+    CONFIG,
+    DEMO_BASELINE,
     DEMO_GRAPH,
+    FIXTURES,
     FRIENDLY,
+    TAXONOMY,
     _commit,
     _git,
     _lock,
     _locked_base,
 )
 
+import lgcov.cli as lgcov_cli
 from lgcov.cli import lgcov_main
 
 SRC_CONFIG = (
@@ -213,6 +223,96 @@ def test_ref_head_with_dirty_tree_uses_the_commit(
     _assert_root_drift(code, capsys)
 
 
+def _resolved(path: Path | str) -> Path | None:
+    try:
+        return Path(path).resolve()
+    except OSError:
+        return None
+
+
+def _under(path: Path, root: Path) -> bool:
+    return path == root or root in path.parents
+
+
+def _module_paths(module: ModuleType) -> list[Path]:
+    found: list[Path] = []
+    file = getattr(module, "__file__", None)
+    if isinstance(file, str) and file:
+        found.append(Path(file))
+    raw = getattr(module, "__path__", None)
+    if raw is None:
+        return found
+    try:
+        entries = list(raw)
+    except Exception:
+        return found
+    for entry in entries:
+        if isinstance(entry, str) and entry:
+            found.append(Path(entry))
+    return found
+
+
+def _in_candidate_unpack(path: Path) -> bool:
+    resolved = _resolved(path)
+    if resolved is None:
+        return False
+    return any(part.startswith("lgcov-propose-") for part in resolved.parts)
+
+
+def _checkout_modules(repo: Path) -> dict[str, ModuleType]:
+    root = repo.resolve()
+    found: dict[str, ModuleType] = {}
+    for name, module in sys.modules.items():
+        if not isinstance(module, ModuleType):
+            continue
+        for loc in _module_paths(module):
+            resolved = _resolved(loc)
+            if resolved is not None and _under(resolved, root):
+                found[name] = module
+                break
+    return found
+
+
+def _propose_temp_names() -> set[str]:
+    root = Path(tempfile.gettempdir())
+    return {p.name for p in root.iterdir() if p.is_dir() and p.name.startswith("lgcov-propose-")}
+
+
+def _assert_ref_imports_restored(
+    before_path: list[str], checkout_before: dict[str, ModuleType]
+) -> None:
+    assert sys.path == before_path
+    leftover = [
+        name
+        for name, module in sys.modules.items()
+        if isinstance(module, ModuleType)
+        and any(_in_candidate_unpack(loc) for loc in _module_paths(module))
+    ]
+    assert leftover == []
+    for name, module in checkout_before.items():
+        assert sys.modules.get(name) is module, name
+
+
+def _locked_agent(top: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    for who in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{who}_NAME", "lgcov test")
+        monkeypatch.setenv(f"GIT_{who}_EMAIL", "test@example.invalid")
+    monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
+    top.mkdir(exist_ok=True)
+    agent = top / "agent"
+    agent.mkdir()
+    monkeypatch.chdir(agent)
+    Path("lgcov.yaml").write_text(CONFIG, encoding="utf-8")
+    shutil.copy(FIXTURES / "demo_taxonomy.yaml", TAXONOMY)
+    Path("cassettes").mkdir()
+    shutil.copy(DEMO_BASELINE, BASELINE)
+    Path("graph.py").write_text(DEMO_GRAPH.read_text(encoding="utf-8"), encoding="utf-8")
+    _git(top, "init", "-q")
+    return _commit(top, "start")
+
+
 def test_ref_restores_sys_path_and_modules_after_success(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -220,12 +320,11 @@ def test_ref_restores_sys_path_and_modules_after_success(
     head = _locked_base(repo, monkeypatch)
     _lock(head)
     before_path = list(sys.path)
-    before_modules = dict(sys.modules)
+    checkout_before = _checkout_modules(repo)
     capsys.readouterr()
     code = lgcov_main(["propose", "--ref", head])
     assert code == 0
-    assert sys.path == before_path
-    assert sys.modules == before_modules
+    _assert_ref_imports_restored(before_path, checkout_before)
 
 
 def test_ref_restores_sys_path_and_modules_after_error(
@@ -238,9 +337,147 @@ def test_ref_restores_sys_path_and_modules_after_error(
     _git(repo, "reset", "--hard", "HEAD~1")
     _lock(candidate)
     before_path = list(sys.path)
-    before_modules = dict(sys.modules)
+    checkout_before = _checkout_modules(repo)
     capsys.readouterr()
     code = lgcov_main(["propose", "--ref", candidate])
     assert code == 2
-    assert sys.path == before_path
-    assert sys.modules == before_modules
+    _assert_ref_imports_restored(before_path, checkout_before)
+
+
+def test_ref_subfolder_src_layout_prompt_module_change_is_root_drift(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    top = tmp_path / "top"
+    _locked_agent(top, monkeypatch)
+    agent = top / "agent"
+    graph = _demo_with_import("from mypk.prompts import P")
+    _write_src_pkg(CONCISE, graph)
+    _commit(top, "src layout")
+    Path("src/mypk/prompts.py").write_text(f'P = "{FRIENDLY}"\n', encoding="utf-8")
+    candidate = _commit(top, "prompt module only")
+    _git(top, "reset", "--hard", "HEAD~1")
+    _lock(candidate)
+    monkeypatch.syspath_prepend(str((agent / "src").resolve()))
+    capsys.readouterr()
+    code = lgcov_main(["propose", "--ref", candidate])
+    _assert_root_drift(code, capsys)
+
+
+def test_ref_subfolder_shared_libs_prompt_change_is_root_drift(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    top = tmp_path / "top"
+    _locked_agent(top, monkeypatch)
+    agent = top / "agent"
+    libs = top / "libs"
+    pkg = libs / "sharedpk"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "prompts.py").write_text(f'P = "{CONCISE}"\n', encoding="utf-8")
+    graph = _demo_with_import("from sharedpk.prompts import P")
+    _write_src_pkg(CONCISE, graph)
+    _commit(top, "shared libs prompt")
+    (pkg / "prompts.py").write_text(f'P = "{FRIENDLY}"\n', encoding="utf-8")
+    candidate = _commit(top, "shared prompt only")
+    _git(top, "reset", "--hard", "HEAD~1")
+    _lock(candidate)
+    monkeypatch.syspath_prepend(str((agent / "src").resolve()))
+    monkeypatch.syspath_prepend(str(libs.resolve()))
+    capsys.readouterr()
+    code = lgcov_main(["propose", "--ref", candidate])
+    _assert_root_drift(code, capsys)
+
+
+def test_ref_runtime_error_from_ci_result_restores_imports_and_temp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = tmp_path / "proj"
+    head = _locked_base(repo, monkeypatch)
+    _lock(head)
+    monkeypatch.syspath_prepend(str(repo.resolve()))
+    importlib.import_module("graph")
+    before_path = list(sys.path)
+    checkout_before = _checkout_modules(repo)
+    before_temps = _propose_temp_names()
+    created: list[str] = []
+    real_tmp = tempfile.TemporaryDirectory
+
+    class HeldTemp:
+        def __init__(
+            self,
+            suffix: str | None = None,
+            prefix: str | None = None,
+            dir: str | None = None,
+            ignore_cleanup_errors: bool = False,
+            *,
+            delete: bool = True,
+        ) -> None:
+            self._inner = real_tmp(
+                suffix=suffix,
+                prefix=prefix,
+                dir=dir,
+                ignore_cleanup_errors=ignore_cleanup_errors,
+                delete=delete,
+            )
+            self.name = self._inner.name
+            created.append(self.name)
+            finalizer = getattr(self._inner, "_finalizer", None)
+            detach = getattr(finalizer, "detach", None)
+            if callable(detach):
+                detach()
+
+        def cleanup(self) -> None:
+            self._inner.cleanup()
+
+    def boom(*_args: object, **_kwargs: object) -> object:
+        raise RuntimeError("ci boom")
+
+    monkeypatch.setattr(tempfile, "TemporaryDirectory", HeldTemp)
+    monkeypatch.setattr(lgcov_cli, "_ci_result", boom)
+    capsys.readouterr()
+    try:
+        with pytest.raises(RuntimeError, match="ci boom"):
+            lgcov_main(["propose", "--ref", head])
+        _assert_ref_imports_restored(before_path, checkout_before)
+        assert created
+        assert all(not Path(name).exists() for name in created)
+        assert _propose_temp_names() == before_temps
+    finally:
+        for name in created:
+            shutil.rmtree(name, ignore_errors=True)
+        sys.modules.pop("graph", None)
+
+
+def test_ref_keeps_module_first_imported_from_outside_the_repo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = tmp_path / "proj"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    probe = "lgcov_t329_outside_probe"
+    (outside / f"{probe}.py").write_text("VALUE = 1\n", encoding="utf-8")
+    _locked_base(repo, monkeypatch)
+    source = DEMO_GRAPH.read_text(encoding="utf-8")
+    source = source.replace(
+        'def respond(state: State) -> State:\n    ctx = state.get("tool_result", "")\n'
+        '    return {"answer": fake_llm(f"{SYSTEM_PROMPT}\\n{ctx}\\n{state[\'question\']}")}',
+        "def respond(state: State) -> State:\n"
+        f"    import {probe}\n"
+        '    ctx = state.get("tool_result", "")\n'
+        '    return {"answer": fake_llm(f"{SYSTEM_PROMPT}\\n{ctx}\\n{state[\'question\']}")}',
+        1,
+    )
+    Path("graph.py").write_text(source, encoding="utf-8")
+    head = _commit(repo, "outside import")
+    _lock(head)
+    monkeypatch.syspath_prepend(str(outside.resolve()))
+    sys.modules.pop(probe, None)
+    capsys.readouterr()
+    code = lgcov_main(["propose", "--ref", head])
+    assert code == 0
+    assert probe in sys.modules
+    loaded = sys.modules[probe]
+    file = getattr(loaded, "__file__", None)
+    assert isinstance(file, str)
+    resolved = Path(file).resolve()
+    assert resolved.parent == outside.resolve()

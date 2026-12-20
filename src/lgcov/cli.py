@@ -3304,6 +3304,7 @@ class _RefImportLeak(Exception):
 class _RefImportState:
     path: tuple[str, ...]
     modules: dict[str, ModuleType]
+    candidate: Path
 
 
 def _resolved(path: Path | str) -> Path | None:
@@ -3404,27 +3405,51 @@ def _remap_path_entry(entry: str, repo: Path, candidate: Path, venvs: tuple[Path
     return str((candidate / resolved.relative_to(repo)).resolve())
 
 
+def _candidate_owned(module: ModuleType, candidate: Path, pkg: Path) -> bool:
+    if _lgcov_owned(module, pkg):
+        return False
+    for loc in _module_files(module):
+        resolved = _resolved(loc)
+        if resolved is not None and _under(resolved, candidate):
+            return True
+    return False
+
+
 def _begin_ref_imports(candidate: Path) -> _RefImportState:
     repo = _repo_root()
     venvs = _venv_roots(repo)
     pkg = _lgcov_dir()
-    state = _RefImportState(path=tuple(sys.path), modules=dict(sys.modules))
     dest = candidate.resolve()
-    sys.path[:] = [_remap_path_entry(entry, repo, dest, venvs) for entry in sys.path]
-    drop = [
-        name
+    dropped = {
+        name: module
         for name, module in list(sys.modules.items())
         if isinstance(module, ModuleType)
         and _checkout_hit(module, repo, None, venvs, pkg) is not None
-    ]
-    for name in drop:
+    }
+    state = _RefImportState(path=tuple(sys.path), modules=dropped, candidate=dest)
+    sys.path[:] = [_remap_path_entry(entry, repo, dest, venvs) for entry in sys.path]
+    for name in dropped:
         sys.modules.pop(name, None)
     return state
 
 
 def _end_ref_imports(state: _RefImportState) -> None:
     sys.path[:] = list(state.path)
-    sys.modules.clear()
+    repo = _repo_root()
+    venvs = _venv_roots(repo)
+    pkg = _lgcov_dir()
+    dest = state.candidate
+    drop = [
+        name
+        for name, module in list(sys.modules.items())
+        if isinstance(module, ModuleType)
+        and (
+            _candidate_owned(module, dest, pkg)
+            or _checkout_hit(module, repo, dest, venvs, pkg) is not None
+        )
+    ]
+    for name in drop:
+        sys.modules.pop(name, None)
     sys.modules.update(state.modules)
 
 
@@ -3457,7 +3482,9 @@ def _ref_checked(args: argparse.Namespace, run: CandidateRun) -> CandidateRun:
 
 
 def _materialize_sha(sha: str, dest: Path) -> None:
-    raw = subprocess.run(["git", "archive", sha], check=True, capture_output=True).stdout
+    raw = subprocess.run(
+        ["git", "-C", str(_repo_root()), "archive", sha], check=True, capture_output=True
+    ).stdout
     with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as archive:
         archive.extractall(dest, filter="data")
 
@@ -3545,7 +3572,10 @@ def _propose_cmd(argv: list[str]) -> int:
             tmp_holder = tempfile.TemporaryDirectory(prefix="lgcov-propose-")
             dest = Path(tmp_holder.name)
             _materialize_sha(args.ref, dest)
-            file_path = str(dest / file_path)
+            here = Path.cwd().resolve()
+            top = _repo_root()
+            rel = here.relative_to(top) if _under(here, top) else Path()
+            file_path = str(dest / rel / file_path)
             graph_override = f"{file_path}:{attr}"
             graph_module = "lgcov_propose_ref"
             ref_tree = str(dest)
@@ -3607,28 +3637,6 @@ def _propose_cmd(argv: list[str]) -> int:
             leak = _ref_leak(Path(ref_tree))
             if leak is not None:
                 raise _RefImportLeak(leak[0], leak[1])
-    except _RefImportLeak as exc:
-        print(
-            "lgcov propose: --ref loaded "
-            f"{exc.module} from {exc.path}, which is the current checkout, "
-            "not the candidate tree",
-            file=sys.stderr,
-        )
-        if import_state is not None:
-            _end_ref_imports(import_state)
-            import_state = None
-        if tmp_holder is not None:
-            tmp_holder.cleanup()
-        return EXIT_ERROR
-    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
-        print(f"lgcov propose: {exc}", file=sys.stderr)
-        if import_state is not None:
-            _end_ref_imports(import_state)
-            import_state = None
-        if tmp_holder is not None:
-            tmp_holder.cleanup()
-        return EXIT_ERROR
-    try:
         taxonomy_path = args.taxonomy or cfg.taxonomy_path
         specs = (
             list(load_taxonomy(_policy_path(args, taxonomy_path)).kpi_specs)
@@ -3691,6 +3699,17 @@ def _propose_cmd(argv: list[str]) -> int:
         if state == "needs_human" and args.fail_on_inconclusive:
             return 1
         return 0
+    except _RefImportLeak as exc:
+        print(
+            "lgcov propose: --ref loaded "
+            f"{exc.module} from {exc.path}, which is the current checkout, "
+            "not the candidate tree",
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        print(f"lgcov propose: {exc}", file=sys.stderr)
+        return EXIT_ERROR
     finally:
         if import_state is not None:
             _end_ref_imports(import_state)
