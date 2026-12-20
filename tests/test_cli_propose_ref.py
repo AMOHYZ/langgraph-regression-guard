@@ -1,0 +1,246 @@
+"""T340: `lgcov propose --ref` imports the candidate commit, not the current checkout."""
+
+from __future__ import annotations
+
+import json
+import sys
+from importlib.machinery import ModuleSpec
+from importlib.util import spec_from_file_location
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+from test_cli_propose import (
+    CONCISE,
+    DEMO_GRAPH,
+    FRIENDLY,
+    _commit,
+    _git,
+    _lock,
+    _locked_base,
+)
+
+from lgcov.cli import lgcov_main
+
+SRC_CONFIG = (
+    "graph_entrypoint: src/mypk/graph.py:graph\n"
+    "cassette_dir: cassettes\n"
+    "taxonomy_path: taxonomy.yaml\n"
+    "jev_model: jev-test-1\n"
+)
+
+
+def _demo_with_import(import_line: str, prompt_expr: str = "P") -> str:
+    source = DEMO_GRAPH.read_text(encoding="utf-8")
+    old = 'SYSTEM_PROMPT = "You are a concise support agent."  # the demo PR tweaks this line'
+    if old not in source:
+        raise AssertionError("demo graph prompt line changed")
+    return source.replace(old, f"{import_line}\nSYSTEM_PROMPT = {prompt_expr}", 1)
+
+
+def _write_src_pkg(prompt: str, graph: str) -> None:
+    Path("src/mypk").mkdir(parents=True, exist_ok=True)
+    Path("src/mypk/__init__.py").write_text("", encoding="utf-8")
+    Path("src/mypk/prompts.py").write_text(f'P = "{prompt}"\n', encoding="utf-8")
+    Path("src/mypk/graph.py").write_text(graph, encoding="utf-8")
+    Path("lgcov.yaml").write_text(SRC_CONFIG, encoding="utf-8")
+
+
+def _assert_root_drift(code: int, captured: pytest.CaptureFixture[str]) -> None:
+    out = captured.readouterr()
+    doc = json.loads(out.out)
+    assert code == 1, (code, doc, out.err)
+    assert doc["state"] == "blocked"
+    assert any("root drift" in r and "respond" in r for r in doc["reasons"])
+    nodes = {n["id"]: n["label"] for n in doc["nodes"]}
+    assert nodes.get("respond") == "root"
+
+
+def test_ref_src_layout_prompt_module_change_is_root_drift(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = tmp_path / "proj"
+    _locked_base(repo, monkeypatch)
+    graph = _demo_with_import("from mypk.prompts import P")
+    _write_src_pkg(CONCISE, graph)
+    _commit(repo, "src layout")
+    Path("src/mypk/prompts.py").write_text(f'P = "{FRIENDLY}"\n', encoding="utf-8")
+    candidate = _commit(repo, "prompt module only")
+    _git(repo, "reset", "--hard", "HEAD~1")
+    _lock(candidate)
+    monkeypatch.syspath_prepend(str((repo / "src").resolve()))
+    capsys.readouterr()
+    code = lgcov_main(["propose", "--ref", candidate])
+    _assert_root_drift(code, capsys)
+
+
+def test_ref_flat_layout_prompt_module_change_is_root_drift(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = tmp_path / "proj"
+    _locked_base(repo, monkeypatch)
+    Path("prompts.py").write_text(f'P = "{CONCISE}"\n', encoding="utf-8")
+    Path("graph.py").write_text(_demo_with_import("from prompts import P"), encoding="utf-8")
+    _commit(repo, "flat prompts")
+    Path("prompts.py").write_text(f'P = "{FRIENDLY}"\n', encoding="utf-8")
+    candidate = _commit(repo, "prompt module only")
+    _git(repo, "reset", "--hard", "HEAD~1")
+    _lock(candidate)
+    monkeypatch.syspath_prepend("")
+    capsys.readouterr()
+    code = lgcov_main(["propose", "--ref", candidate])
+    _assert_root_drift(code, capsys)
+
+
+def test_ref_import_inside_node_sees_candidate_prompt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = tmp_path / "proj"
+    _locked_base(repo, monkeypatch)
+    source = DEMO_GRAPH.read_text(encoding="utf-8")
+    source = source.replace(
+        'SYSTEM_PROMPT = "You are a concise support agent."  # the demo PR tweaks this line\n',
+        "",
+        1,
+    )
+    source = source.replace(
+        'def respond(state: State) -> State:\n    ctx = state.get("tool_result", "")\n'
+        '    return {"answer": fake_llm(f"{SYSTEM_PROMPT}\\n{ctx}\\n{state[\'question\']}")}',
+        "def respond(state: State) -> State:\n"
+        "    from mypk.prompts import P\n"
+        '    ctx = state.get("tool_result", "")\n'
+        '    return {"answer": fake_llm(f"{P}\\n{ctx}\\n{state[\'question\']}")}',
+        1,
+    )
+    _write_src_pkg(CONCISE, source)
+    _commit(repo, "import inside node")
+    Path("src/mypk/prompts.py").write_text(f'P = "{FRIENDLY}"\n', encoding="utf-8")
+    candidate = _commit(repo, "prompt module only")
+    _git(repo, "reset", "--hard", "HEAD~1")
+    _lock(candidate)
+    monkeypatch.syspath_prepend(str((repo / "src").resolve()))
+    capsys.readouterr()
+    code = lgcov_main(["propose", "--ref", candidate])
+    _assert_root_drift(code, capsys)
+
+
+def test_ref_readme_only_change_has_no_drift(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = tmp_path / "proj"
+    _locked_base(repo, monkeypatch)
+    Path("README.md").write_text("candidate readme\n", encoding="utf-8")
+    candidate = _commit(repo, "readme only")
+    _git(repo, "reset", "--hard", "HEAD~1")
+    _lock(candidate)
+    capsys.readouterr()
+    code = lgcov_main(["propose", "--ref", candidate])
+    captured = capsys.readouterr()
+    doc = json.loads(captured.out)
+    assert code == 0
+    assert doc["state"] == "needs_human"
+    assert not any("root drift" in r for r in doc["reasons"])
+    assert not any(n.get("label") == "root" for n in doc["nodes"])
+
+
+class _CheckoutFinder:
+    """Load `mypk` from the current checkout even after sys.path is remapped."""
+
+    def __init__(self, src: Path) -> None:
+        self.src = src.resolve()
+
+    def find_spec(
+        self,
+        fullname: str,
+        path: object,
+        target: ModuleType | None = None,
+    ) -> ModuleSpec | None:
+        del path, target
+        if fullname != "mypk" and not fullname.startswith("mypk."):
+            return None
+        rel = Path(*fullname.split("."))
+        package = self.src / rel
+        init = package / "__init__.py"
+        if init.is_file():
+            return spec_from_file_location(
+                fullname, init, submodule_search_locations=[str(package)]
+            )
+        module = self.src / f"{rel.as_posix()}.py"
+        if module.is_file():
+            return spec_from_file_location(fullname, module)
+        return None
+
+
+def test_ref_checkout_meta_path_finder_exits_2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = tmp_path / "proj"
+    _locked_base(repo, monkeypatch)
+    graph = _demo_with_import("from mypk.prompts import P")
+    _write_src_pkg(CONCISE, graph)
+    _commit(repo, "src layout")
+    Path("src/mypk/prompts.py").write_text(f'P = "{FRIENDLY}"\n', encoding="utf-8")
+    candidate = _commit(repo, "prompt module only")
+    _git(repo, "reset", "--hard", "HEAD~1")
+    _lock(candidate)
+    finder = _CheckoutFinder(repo / "src")
+    sys.meta_path.insert(0, finder)
+    capsys.readouterr()
+    try:
+        code = lgcov_main(["propose", "--ref", candidate])
+    finally:
+        sys.meta_path.remove(finder)
+    err = capsys.readouterr().err
+    assert code == 2
+    assert "lgcov propose: --ref loaded " in err
+    assert "mypk" in err
+    assert str((repo / "src").resolve()) in err or str(repo.resolve()) in err
+    assert "which is the current checkout, not the candidate tree" in err
+
+
+def test_ref_head_with_dirty_tree_uses_the_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = tmp_path / "proj"
+    _locked_base(repo, monkeypatch)
+    original = Path("graph.py").read_text(encoding="utf-8")
+    Path("graph.py").write_text(original.replace(CONCISE, FRIENDLY), encoding="utf-8")
+    candidate = _commit(repo, "harmful prompt")
+    _lock(candidate)
+    Path("graph.py").write_text(original, encoding="utf-8")
+    capsys.readouterr()
+    code = lgcov_main(["propose", "--ref", candidate])
+    _assert_root_drift(code, capsys)
+
+
+def test_ref_restores_sys_path_and_modules_after_success(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = tmp_path / "proj"
+    head = _locked_base(repo, monkeypatch)
+    _lock(head)
+    before_path = list(sys.path)
+    before_modules = dict(sys.modules)
+    capsys.readouterr()
+    code = lgcov_main(["propose", "--ref", head])
+    assert code == 0
+    assert sys.path == before_path
+    assert sys.modules == before_modules
+
+
+def test_ref_restores_sys_path_and_modules_after_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = tmp_path / "proj"
+    _locked_base(repo, monkeypatch)
+    Path("graph.py").write_text("raise RuntimeError('candidate boom')\n", encoding="utf-8")
+    candidate = _commit(repo, "broken graph")
+    _git(repo, "reset", "--hard", "HEAD~1")
+    _lock(candidate)
+    before_path = list(sys.path)
+    before_modules = dict(sys.modules)
+    capsys.readouterr()
+    code = lgcov_main(["propose", "--ref", candidate])
+    assert code == 2
+    assert sys.path == before_path
+    assert sys.modules == before_modules
