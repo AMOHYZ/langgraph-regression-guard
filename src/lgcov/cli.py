@@ -209,11 +209,13 @@ from lgcov.judge_family import family_mismatch_warning
 from lgcov.judges import KPI, FakeJudge, Judge, JudgeInfraError, NodeState
 from lgcov.langsmith import (
     GetClient,
+    LangSmith,
     LangSmithError,
     cases,
     experiment_url,
     from_env,
     matching,
+    replay_pick,
     traces_to_cases,
 )
 from lgcov.lint import lint, routers_of, summary
@@ -1027,6 +1029,17 @@ def _record(argv: list[str]) -> int:
 _langsmith_client: GetClient | None = None
 
 
+_REPLAY_LEFT = (
+    "still_failing",
+    "fails_differently",
+    "timed_out",
+    "skipped",
+    "not_run",
+    "mixed results",
+)
+_REPLAY_OUT = ".lgcov-langsmith-traces/replay-cases.json"
+
+
 def _import_langsmith(argv: list[str]) -> int:
     """T103 / T198: LangSmith dataset examples or root traces as lgcov cases, read-only."""
     ap = argparse.ArgumentParser(prog="lgcov import langsmith")
@@ -1035,18 +1048,43 @@ def _import_langsmith(argv: list[str]) -> int:
         action="store_true",
         help="T198: import recent root runs (traces) instead of a dataset's examples",
     )
-    ap.add_argument("--dataset", help="the LangSmith dataset's name (required unless --traces)")
+    ap.add_argument(
+        "--replay",
+        help="a langsmith replay --format json report; keep cases that replayed as fixed or passes",
+    )
+    ap.add_argument(
+        "--dataset",
+        help="the LangSmith dataset's name (required unless --traces or --replay)",
+    )
     ap.add_argument(
         "--project",
         help="T198: with --traces, optional LangSmith project / session name filter",
     )
-    ap.add_argument("--out", default="cases.json", help="where the cases go (cases.json)")
+    ap.add_argument(
+        "--out",
+        default=None,
+        help="where the cases go (default cases.json, or replay-cases.json with --replay)",
+    )
     ap.add_argument("--limit", type=int, help="import at most this many examples or traces")
     ap.add_argument("--split", help="import only this split of the dataset")
     args = ap.parse_args(argv)
     if args.limit is not None and args.limit < 1:
         ap.error("--limit must be at least 1")
-    if args.traces:
+    if args.replay:
+        clash = [
+            name
+            for name, given in (
+                ("--dataset", args.dataset),
+                ("--traces", args.traces),
+                ("--split", args.split),
+                ("--project", args.project),
+                ("--limit", args.limit is not None),
+            )
+            if given
+        ]
+        if clash:
+            ap.error(f"--replay cannot be used with {', '.join(clash)}")
+    elif args.traces:
         if args.dataset:
             ap.error("--dataset cannot be used with --traces")
         if args.split:
@@ -1060,7 +1098,10 @@ def _import_langsmith(argv: list[str]) -> int:
             file=sys.stderr,
         )
         return EXIT_ERROR
+    out_name = args.out or (_REPLAY_OUT if args.replay else "cases.json")
     try:
+        if args.replay:
+            return _import_replay(ls, Path(args.replay), Path(out_name))
         if args.traces:
             inputs, sidecar = traces_to_cases(ls.traces(args.limit, project=args.project))
             source = "traces" + (f" (project `{args.project}`)" if args.project else "")
@@ -1071,7 +1112,7 @@ def _import_langsmith(argv: list[str]) -> int:
     except LangSmithError as exc:
         print(f"lgcov import langsmith: {exc}", file=sys.stderr)
         return EXIT_ERROR
-    out = Path(args.out)
+    out = Path(out_name)
     beside = out.with_suffix(".langsmith.json")  # example/run ids and outputs, same order
     out.parent.mkdir(parents=True, exist_ok=True)
     for path, body in ((out, inputs), (beside, sidecar)):
@@ -1080,6 +1121,56 @@ def _import_langsmith(argv: list[str]) -> int:
         f"Imported {len(inputs)} cases from LangSmith {source} to {out} "
         f"(ids and outputs in {beside}); record them with `lgcov record --inputs {out}`"
     )
+    return 0
+
+
+def _import_replay(ls: LangSmith, report_path: Path, out: Path) -> int:
+    """Read a replay report, fetch kept roots, then write inputs and the sidecar."""
+    try:
+        report: object = json.loads(report_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        print(f"lgcov import langsmith: can't read replay report ({exc})", file=sys.stderr)
+        return EXIT_ERROR
+    try:
+        pick = replay_pick(report)
+        if pick.dry_run:
+            raise LangSmithError("replay report is a dry_run; nothing to record")
+        if not pick.kept:
+            raise LangSmithError("replay report has no kept case")
+        inputs: list[dict[str, object]] = []
+        sidecar: list[dict[str, object]] = []
+        for case in pick.kept:
+            run = ls.root_run(case.trace_id, pick.project_id)
+            given = run.get("inputs")
+            if not isinstance(given, dict):
+                raise LangSmithError(f"LangSmith run {case.trace_id}: its inputs aren't an object")
+            inputs.append(given)
+            sidecar.append(
+                {
+                    "trace_id": case.trace_id,
+                    "project_id": pick.project_id,
+                    "findings": list(case.findings),
+                    "root_name": case.root_name,
+                    "replay_status": case.replay_status,
+                    "production_error": case.production_error,
+                    "production_failed": case.production_failed,
+                }
+            )
+    except LangSmithError as exc:
+        print(f"lgcov import langsmith: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    beside = out.with_suffix(".langsmith.json")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    for path, body in ((out, inputs), (beside, sidecar)):
+        path.write_text(json.dumps(body, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(f"imported {len(inputs)}")
+    for label in _REPLAY_LEFT:
+        count = pick.left_out.get(label, 0)
+        if count:
+            print(f"{label} {count}")
+    if pick.omitted_cases:
+        print(f"omitted_cases {pick.omitted_cases}")
+    print(f"record these on the fixed commit: lgcov record --inputs {out}")
     return 0
 
 
@@ -5314,7 +5405,7 @@ def _command(argv: list[str]) -> int | None:
     if argv[:1] == ["import"]:
         print(
             "lgcov import: the one source is langsmith "
-            "(lgcov import langsmith --dataset X | --traces)",
+            "(lgcov import langsmith --dataset X | --traces | --replay PATH)",
             file=sys.stderr,
         )
         return EXIT_ERROR
@@ -5438,7 +5529,7 @@ commands:
   taxonomy check    validate a taxonomy and print its KPIs
   taxonomy draft    draft failure modes and KPIs from traces, each pending review
   taxonomy approve  approve one drafted entry
-  import langsmith  turn LangSmith dataset examples or --traces into lgcov cases
+  import langsmith  turn LangSmith dataset examples, --traces, or --replay into lgcov cases
   round init        write an unfrozen benchmark round to fill in (not a gate round)
   round lock        freeze a benchmark round and record its SHAs
   round check       exit 2 if a locked SHA moved or a case was already exposed

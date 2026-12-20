@@ -3,6 +3,8 @@
 `lgcov import langsmith` turns a dataset's examples into lgcov cases, the graph inputs
 `lgcov record --inputs` takes, and a sidecar of each example's id and reference outputs.
 `lgcov import langsmith --traces` (T198) imports recent root runs the same way.
+`lgcov import langsmith --replay` turns passing cases of a `langsmith replay --format json`
+report into the same inputs, fetching each kept root run (read-only).
 `lgcov ci` links the experiment on lgcov.yaml's dataset that ran on this commit: the
 newest whose metadata.git.commit, which the SDK's evaluate() records, is a commit it names.
 
@@ -25,8 +27,22 @@ API_URL = "https://api.smith.langchain.com"
 TIMEOUT_S = 10.0
 ATTEMPTS = 2  # one try + one retry; only transport errors, timeouts and 5xx retry
 EXPERIMENTS = 1000  # the most experiments the report reads on a dataset
-Params = Mapping[str, str | int]
+ParamValue = str | int | Sequence[str]
+Params = Mapping[str, ParamValue]
 Item = Mapping[str, object]
+REPLAY_STATUSES = frozenset(
+    {
+        "fixed",
+        "passes",
+        "still_failing",
+        "fails_differently",
+        "timed_out",
+        "skipped",
+        "not_run",
+    }
+)
+REPLAY_KEPT = frozenset({"fixed", "passes"})
+REPLAY_SELECT = ("ID", "NAME", "INPUTS", "ERROR")
 
 
 class LangSmithError(Exception):
@@ -55,29 +71,44 @@ class LangSmith:
     page: int = 100  # items per request, the API's most
     workspace: str | None = None  # an org-scoped key's workspace; without it, HTTP 403
 
-    def _get(self, path: str, params: Params) -> object:
+    def _get(
+        self,
+        path: str,
+        params: Params,
+        *,
+        url: str | None = None,
+        not_found: str | None = None,
+    ) -> object:
         headers = {"x-api-key": self.key}
         if self.workspace:
             headers["X-Tenant-Id"] = self.workspace
         if self.client is not None:
-            return self._request(self.client, path, params, headers)
+            return self._request(self.client, path, params, headers, url, not_found)
         with httpx.Client() as client:
-            return self._request(client, path, params, headers)
+            return self._request(client, path, params, headers, url, not_found)
 
     def _request(
-        self, client: GetClient, path: str, params: Params, headers: Mapping[str, str]
+        self,
+        client: GetClient,
+        path: str,
+        params: Params,
+        headers: Mapping[str, str],
+        url: str | None = None,
+        not_found: str | None = None,
     ) -> object:
         last = ""
         for _ in range(ATTEMPTS):
             try:
-                url = f"{self.url.rstrip('/')}{path}"
-                response = client.get(url, params=params, headers=headers, timeout=TIMEOUT_S)
+                target = url if url is not None else f"{self.url.rstrip('/')}{path}"
+                response = client.get(target, params=params, headers=headers, timeout=TIMEOUT_S)
             except httpx.HTTPError as exc:  # transport errors and timeouts: retry
                 last = f"{type(exc).__name__}: {exc}"
                 continue
             if response.status_code >= 500:
                 last = f"HTTP {response.status_code}"
                 continue
+            if response.status_code == 404 and not_found is not None:
+                raise LangSmithError(not_found)
             if response.status_code >= 400:  # a bad key or request won't fix itself
                 raise LangSmithError(
                     f"LangSmith: HTTP {response.status_code} on {path} "
@@ -127,6 +158,22 @@ class LangSmith:
         if project:
             params["session"] = project
         return list(self._items("/runs", params, limit))
+
+    def root_run(self, trace_id: str, project_id: str) -> Item:
+        """GET /api/v2/runs/{trace_id}: the root run whose id is the trace id. No start_time."""
+        path = f"/api/v2/runs/{trace_id}"
+        body = self._get(
+            path,
+            {"project_id": project_id, "select": list(REPLAY_SELECT)},
+            url=f"{v2_origin(self.url)}{path}",
+            not_found=(
+                f"trace {trace_id} not found in project {project_id}; "
+                "it may have expired or belong to another project"
+            ),
+        )
+        if not isinstance(body, dict):
+            raise LangSmithError(f"LangSmith run {trace_id}: the root run isn't an object")
+        return body
 
 
 def from_env(client: GetClient | None = None) -> LangSmith | None:
@@ -178,6 +225,126 @@ def traces_to_cases(
     return inputs, sidecar
 
 
+@dataclass(frozen=True)
+class ReplayKept:
+    """One trace kept from a replay report: every copy was fixed or passes."""
+
+    trace_id: str
+    findings: tuple[int, ...]
+    root_name: str | None
+    replay_status: str
+    production_error: str | None
+    production_failed: bool
+
+
+@dataclass(frozen=True)
+class ReplayPick:
+    """What `replay_pick` kept and left out, counts per distinct trace id."""
+
+    project_id: str
+    dry_run: bool
+    kept: tuple[ReplayKept, ...]
+    left_out: dict[str, int]
+    omitted_cases: int
+
+
+def _replay_error(case: str, why: str) -> LangSmithError:
+    return LangSmithError(f"replay report {case}: {why}")
+
+
+def _as_mapping(value: object, case: str) -> Mapping[str, object]:
+    if not isinstance(value, dict):
+        raise _replay_error(case, "expected an object")
+    return value
+
+
+def _case_label(raw: object, index: int) -> str:
+    if isinstance(raw, dict):
+        trace_id = raw.get("trace_id")
+        if isinstance(trace_id, str) and trace_id:
+            return trace_id
+    return f"cases[{index}]"
+
+
+def replay_pick(report: object) -> ReplayPick:
+    """Passing replay cases as record inputs: keep a trace only if every copy is
+    fixed or passes. Counts are per distinct trace id (pure)."""
+    body = _as_mapping(report, "report")
+    project = _as_mapping(body.get("project"), "project")
+    project_id = project.get("id")
+    if not isinstance(project_id, str) or not project_id:
+        raise _replay_error("project", "id must be a string")
+    dry_run = body.get("dry_run")
+    if not isinstance(dry_run, bool):
+        raise _replay_error("report", "dry_run must be true or false")
+    cases_raw = body.get("cases")
+    if not isinstance(cases_raw, list):
+        raise _replay_error("report", "cases must be a list")
+    omitted = body.get("omitted_cases", 0)
+    if type(omitted) is not int or omitted < 0:
+        raise _replay_error("report", "omitted_cases must be a non-negative integer")
+
+    groups: dict[str, list[Mapping[str, object]]] = {}
+    order: list[str] = []
+    for index, raw in enumerate(cases_raw):
+        label = _case_label(raw, index)
+        case = _as_mapping(raw, label)
+        trace_id = case.get("trace_id")
+        if not isinstance(trace_id, str) or not trace_id:
+            raise _replay_error(f"cases[{index}]", "trace_id must be a string")
+        status = case.get("status")
+        if not isinstance(status, str) or status not in REPLAY_STATUSES:
+            raise _replay_error(trace_id, f"unknown status {status!r}")
+        original = _as_mapping(case.get("original"), trace_id)
+        failed = original.get("failed")
+        if not isinstance(failed, bool):
+            raise _replay_error(trace_id, "original.failed must be true or false")
+        error = original.get("error")
+        if error is not None and not isinstance(error, str):
+            raise _replay_error(trace_id, "original.error must be a string")
+        finding = case.get("finding")
+        if finding is not None and type(finding) is not int:
+            raise _replay_error(trace_id, "finding must be an integer")
+        root_name = case.get("root_name")
+        if root_name is not None and not isinstance(root_name, str):
+            raise _replay_error(trace_id, "root_name must be a string")
+        if trace_id not in groups:
+            groups[trace_id] = []
+            order.append(trace_id)
+        groups[trace_id].append(case)
+
+    kept: list[ReplayKept] = []
+    left_out: dict[str, int] = {}
+    for trace_id in order:
+        copies = groups[trace_id]
+        statuses = [str(c["status"]) for c in copies]
+        numbers: list[int] = []
+        for copy in copies:
+            finding = copy.get("finding")
+            if type(finding) is int:
+                numbers.append(finding)
+        findings = tuple(sorted(numbers))
+        if all(status in REPLAY_KEPT for status in statuses):
+            first = copies[0]
+            original = _as_mapping(first.get("original"), trace_id)
+            err = original.get("error")
+            root = first.get("root_name")
+            kept.append(
+                ReplayKept(
+                    trace_id=trace_id,
+                    findings=findings,
+                    root_name=root if isinstance(root, str) else None,
+                    replay_status=str(first["status"]),
+                    production_error=err if isinstance(err, str) and err else None,
+                    production_failed=bool(original["failed"]),
+                )
+            )
+            continue
+        label = statuses[0] if all(s == statuses[0] for s in statuses) else "mixed results"
+        left_out[label] = left_out.get(label, 0) + 1
+    return ReplayPick(project_id, dry_run, tuple(kept), left_out, omitted)
+
+
 def _commit(experiment: Item) -> str | None:
     """The git HEAD that evaluate() recorded in the experiment's metadata, if any."""
     extra = experiment.get("extra")
@@ -191,6 +358,17 @@ def matching(experiments: Sequence[Item], commits: Collection[str]) -> Item | No
     """The newest experiment run on one of these commits; None if none was (pure)."""
     hits = [e for e in experiments if _commit(e) in commits]
     return max(hits, key=lambda e: str(e.get("start_time", "")), default=None)
+
+
+def v2_origin(api_url: str) -> str:
+    """LANGSMITH_ENDPOINT without a trailing /api/v1 or /api, for the v2 runs path only."""
+    parts = urlsplit(api_url.rstrip("/"))
+    path = parts.path.rstrip("/")
+    for suffix in ("/api/v1", "/api"):
+        if path.endswith(suffix):
+            path = path[: -len(suffix)]
+            break
+    return urlunsplit((parts.scheme, parts.netloc, path, "", "")).rstrip("/")
 
 
 def web_url(api_url: str) -> str:

@@ -279,6 +279,21 @@ lgcov record --inputs cases.json
   `lgcov import langsmith --traces --limit 3 --out .lgcov-langsmith-traces/cases.json`  
   (that folder is gitignored). Optional `--project` filters by LangSmith project/session.
 
+### Cases from a LangSmith replay
+
+`lgcov import langsmith --replay` reads a `langsmith replay --format json` report and keeps
+a trace only when every copy of it replayed as `fixed` or `passes`. It is read-only. Failing
+cases are left out because `lgcov record` stops when a node raises. The inputs are
+production data.
+
+```bash
+langsmith replay --project support-prod --format json -- python replay.py > replay.json
+lgcov import langsmith --replay replay.json
+lgcov record --inputs .lgcov-langsmith-traces/replay-cases.json
+```
+
+The default output folder is gitignored. Record those inputs on the **fixed** commit.
+
 The PR report links the LangSmith experiment that ran on the commit it checked:
 
 ```yaml
