@@ -8,10 +8,11 @@ import os
 import shutil
 import sys
 import tempfile
+from collections.abc import Callable
 from importlib.machinery import ModuleSpec
 from importlib.util import spec_from_file_location
 from pathlib import Path
-from types import ModuleType
+from types import FunctionType, ModuleType
 
 import pytest
 from test_cli_propose import (
@@ -30,6 +31,7 @@ from test_cli_propose import (
 )
 
 import lgcov.cli as lgcov_cli
+from lgcov import cassette as lgcov_cassette
 from lgcov.cli import lgcov_main
 
 SRC_CONFIG = (
@@ -498,3 +500,154 @@ def test_ref_keeps_module_first_imported_from_outside_the_repo(
     assert isinstance(file, str)
     resolved = Path(file).resolve()
     assert resolved.parent == outside.resolve()
+
+
+def _prompt_file_graph() -> str:
+    source = DEMO_GRAPH.read_text(encoding="utf-8")
+    old = 'SYSTEM_PROMPT = "You are a concise support agent."  # the demo PR tweaks this line'
+    if old not in source:
+        raise AssertionError("demo graph prompt line changed")
+    source = source.replace(
+        "from typing import Literal, TypedDict",
+        "from pathlib import Path\nfrom typing import Literal, TypedDict",
+        1,
+    )
+    return source.replace(
+        old,
+        'SYSTEM_PROMPT = Path("prompt.txt").read_text(encoding="utf-8").strip()',
+        1,
+    )
+
+
+def _lock_prompt_file_candidate(repo: Path) -> str:
+    Path("graph.py").write_text(_prompt_file_graph(), encoding="utf-8")
+    Path("prompt.txt").write_text(CONCISE + "\n", encoding="utf-8")
+    _commit(repo, "prompt from file")
+    Path("prompt.txt").write_text(FRIENDLY + "\n", encoding="utf-8")
+    candidate = _commit(repo, "prompt.txt only")
+    _git(repo, "reset", "--hard", "HEAD~1")
+    _lock(candidate)
+    return candidate
+
+
+def test_ref_prompt_txt_relative_read_is_root_drift(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = tmp_path / "proj"
+    _locked_base(repo, monkeypatch)
+    candidate = _lock_prompt_file_candidate(repo)
+    capsys.readouterr()
+    code = lgcov_main(["propose", "--ref", candidate])
+    _assert_root_drift(code, capsys)
+
+
+def test_ref_subfolder_prompt_txt_relative_read_is_root_drift(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    top = tmp_path / "top"
+    _locked_agent(top, monkeypatch)
+    candidate = _lock_prompt_file_candidate(top)
+    capsys.readouterr()
+    code = lgcov_main(["propose", "--ref", candidate])
+    _assert_root_drift(code, capsys)
+
+
+def test_ref_still_reads_checkout_cassette_when_candidate_drops_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = tmp_path / "proj"
+    head = _locked_base(repo, monkeypatch)
+    _lock(head)
+    capsys.readouterr()
+    assert lgcov_main(["propose", "--ref", head]) == 0
+    baseline = json.loads(capsys.readouterr().out)
+    Path("lgcov.yaml").write_text(
+        CONFIG.replace("cassette_dir: cassettes", "cassette_dir: other-cassettes"),
+        encoding="utf-8",
+    )
+    Path("cassettes/baseline.json").unlink()
+    candidate = _commit(repo, "drop checkout cassette")
+    _git(repo, "reset", "--hard", "HEAD~1")
+    _lock(candidate)
+    capsys.readouterr()
+    code = lgcov_main(["propose", "--ref", candidate])
+    captured = capsys.readouterr()
+    doc = json.loads(captured.out)
+    assert code == 0, captured.err
+    assert doc["state"] == baseline["state"]
+    assert doc["nodes"] == baseline["nodes"]
+    assert "cannot read baseline" not in captured.err
+
+
+def test_ref_restores_cwd_after_success(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = tmp_path / "proj"
+    head = _locked_base(repo, monkeypatch)
+    _lock(head)
+    before = Path.cwd()
+    capsys.readouterr()
+    code = lgcov_main(["propose", "--ref", head])
+    assert code == 0
+    assert Path.cwd() == before
+
+
+def test_ref_restores_cwd_after_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = tmp_path / "proj"
+    _locked_base(repo, monkeypatch)
+    Path("graph.py").write_text("raise RuntimeError('candidate boom')\n", encoding="utf-8")
+    candidate = _commit(repo, "broken graph")
+    _git(repo, "reset", "--hard", "HEAD~1")
+    _lock(candidate)
+    before = Path.cwd()
+    capsys.readouterr()
+    code = lgcov_main(["propose", "--ref", candidate])
+    assert code == 2
+    assert Path.cwd() == before
+
+
+def test_ref_restores_cwd_after_uncaught_runtime_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = tmp_path / "proj"
+    head = _locked_base(repo, monkeypatch)
+    _lock(head)
+
+    def boom(*_args: object, **_kwargs: object) -> object:
+        raise RuntimeError("ci boom")
+
+    monkeypatch.setattr(lgcov_cli, "_ci_result", boom)
+    before = Path.cwd()
+    capsys.readouterr()
+    with pytest.raises(RuntimeError, match="ci boom"):
+        lgcov_main(["propose", "--ref", head])
+    assert Path.cwd() == before
+
+
+def test_ref_part_file_is_relative_to_the_candidate_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = tmp_path / "proj"
+    head = _locked_base(repo, monkeypatch)
+    _lock(head)
+    seen: list[tuple[str, str | None]] = []
+    real: Callable[[FunctionType], str | None] = lgcov_cassette._part_file
+
+    def wrapped(fn: FunctionType) -> str | None:
+        result = real(fn)
+        seen.append((fn.__code__.co_filename, result))
+        return result
+
+    monkeypatch.setattr(lgcov_cassette, "_part_file", wrapped)
+    capsys.readouterr()
+    code = lgcov_main(["propose", "--ref", head])
+    assert code == 0
+    candidate_files = [
+        (filename, result)
+        for filename, result in seen
+        if _in_candidate_unpack(Path(filename)) and Path(filename).name == "graph.py"
+    ]
+    assert candidate_files
+    assert all(result == "graph.py" for _, result in candidate_files)

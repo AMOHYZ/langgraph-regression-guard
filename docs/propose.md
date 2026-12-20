@@ -60,9 +60,10 @@ function body):
 The overlay rewrites that declared value in a temp copy of the graph file and replays.
 `--ref` loads the graph from that commit (`git archive`) and replays against the current
 checkout's GATE cassettes (`lgcov-round.yaml` `gate_cases` / `cases/gate`). The candidate
-is loaded with the current Python environment; dependency changes are not installed.
-Files a node opens relative to the current folder are still read from the current
-checkout. Optimiser-pool cases are never judged.
+load and node runs use the candidate tree as the current folder. lgcov's config,
+cassettes, policy, and reports still come from the checkout. The candidate uses the
+current Python environment; dependency changes are not installed. Optimiser-pool cases
+are never judged.
 
 `--ref` that is not a locked candidate exits 2, the same as `lgcov guard`. Overlay does
 not write the T119 lock file.

@@ -2,11 +2,14 @@
 
 ## Unreleased
 
+- **`lgcov propose --ref` runs the candidate in its own folder.** Candidate load and
+  node runs use the unpacked `--ref` tree as the current folder, so a relative open
+  such as `prompt.txt` reads the candidate file. lgcov's config, cassettes, policy,
+  and reports still come from the checkout.
 - **`lgcov propose --ref` imports the candidate commit.** Modules that live in the repo
   are loaded from the unpacked `--ref` tree, including when that SHA is current HEAD.
   A leaked import from the current checkout exits 2. The candidate still uses the current
-  Python environment (dependency changes are not installed), and files a node opens
-  relative to the current folder still come from the checkout.
+  Python environment (dependency changes are not installed).
 - **`lgcov import langsmith --replay`.** Turns passing cases (`fixed` or `passes`) of a
   `langsmith replay --format json` report into `lgcov record --inputs` files, fetching each
   root run read-only. Duplicate traces are kept only when every copy passed; mixed results
