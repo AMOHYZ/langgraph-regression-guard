@@ -1666,8 +1666,10 @@ def _run_candidate(args: argparse.Namespace, policy: _GatePolicy, budget: Budget
         )
         head = snapshot_from_compiled(graph)
     except Exception as exc:
+        _raise_ref_leak(args)
         msg = _harness_message("cannot load graph", exc) + _moved_graph(args, cfg)
         return CandidateRun(harness_error=msg)
+    _raise_ref_leak(args)
     graph_lines, graph_note = _base_diff(args.base_dir, cfg.graph_entrypoint, head)
     run = CandidateRun(
         tier=policy.tier, head=head, graph_lines=tuple(graph_lines), graph_note=graph_note
@@ -1677,7 +1679,9 @@ def _run_candidate(args: argparse.Namespace, policy: _GatePolicy, budget: Budget
         recording = recording_from_json(path.read_text(encoding="utf-8"))
         runs = recording.runs
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        return replace(run, harness_error=_harness_message("cannot read baseline", exc))
+        return _ref_checked(
+            args, replace(run, harness_error=_harness_message("cannot read baseline", exc))
+        )
     kpi_nodes = None if policy.kpi_nodes is None else set(policy.kpi_nodes)
     found = lint(head, routers_of(graph), {s.node for r in runs for s in r.steps}, kpi_nodes)
     run = replace(  # T104: before replay; warnings only, it never blocks
@@ -1705,34 +1709,46 @@ def _run_candidate(args: argparse.Namespace, policy: _GatePolicy, budget: Budget
     except NodeError as exc:
         original = exc.raised
         if exc.transport:
-            return replace(run, harness_error=original, harness_node=exc.node)
-        return replace(run, crash=f"Node `{exc.node}` raised {original}", crash_node=exc.node)
+            return _ref_checked(args, replace(run, harness_error=original, harness_node=exc.node))
+        return _ref_checked(
+            args,
+            replace(run, crash=f"Node `{exc.node}` raised {original}", crash_node=exc.node),
+        )
     except UnsupportedError as exc:
-        return replace(run, unsupported=(exc.unsupported.reason,))
+        return _ref_checked(args, replace(run, unsupported=(exc.unsupported.reason,)))
     except Exception as exc:  # replay itself: no node or router raised it
-        return replace(run, harness_error=_harness_message("replay failed outside node code", exc))
+        return _ref_checked(
+            args,
+            replace(run, harness_error=_harness_message("replay failed outside node code", exc)),
+        )
     held = tuple(r.unsupported.reason for r in replays if r.unsupported is not None)
     if held:
-        return replace(
-            run,
-            unsupported=held,
-            agent_seconds=perf_counter() - agent_start,
-            budget_hit=budget.hit,
-            channels=channel_fingerprints(graph) or None,
+        return _ref_checked(
+            args,
+            replace(
+                run,
+                unsupported=held,
+                agent_seconds=perf_counter() - agent_start,
+                budget_hit=budget.hit,
+                channels=channel_fingerprints(graph) or None,
+            ),
         )
     probes = probe_steps(graph, runs, changed_nodes(graph, runs))  # T162: offline, no verdict
     probes += probe_units(graph, runs) if units else ()  # T193: units read the same way
     probes += probe_routers(graph, runs)  # T221: changed routers on base's router_state
     # T239: head's part fingerprints for the deciding job (schema 3 when any).
     head_parts = {name: part.get("fingerprint") for name, part in chat_parts(graph)[0].items()}
-    return replace(
-        run,
-        fresh=tuple(FreshRun(r.steps, r.calls, r.halt) for r in replays),
-        probes=probes,
-        parts=head_parts or None,
-        channels=channel_fingerprints(graph) or None,
-        agent_seconds=perf_counter() - agent_start,
-        budget_hit=budget.hit,
+    return _ref_checked(
+        args,
+        replace(
+            run,
+            fresh=tuple(FreshRun(r.steps, r.calls, r.halt) for r in replays),
+            probes=probes,
+            parts=head_parts or None,
+            channels=channel_fingerprints(graph) or None,
+            agent_seconds=perf_counter() - agent_start,
+            budget_hit=budget.hit,
+        ),
     )
 
 
@@ -3268,14 +3284,207 @@ def _propose_ci_args(**over: object) -> argparse.Namespace:
         base_dir=None,
         k_gate_n=None,
         graph_module=None,
+        ref_tree=None,
     )
     for key, value in over.items():
         setattr(ns, key, value)
     return ns
 
 
+class _RefImportLeak(Exception):
+    """A `--ref` load imported a module from the current checkout."""
+
+    def __init__(self, module: str, path: Path) -> None:
+        super().__init__(module)
+        self.module = module
+        self.path = path
+
+
+@dataclass(frozen=True)
+class _RefImportState:
+    path: tuple[str, ...]
+    modules: dict[str, ModuleType]
+    candidate: Path
+
+
+def _resolved(path: Path | str) -> Path | None:
+    try:
+        return Path(path).resolve()
+    except OSError:
+        return None
+
+
+def _under(path: Path, root: Path) -> bool:
+    return path == root or root in path.parents
+
+
+def _repo_root() -> Path:
+    top = _git_out(".", "rev-parse", "--show-toplevel").strip()
+    resolved = _resolved(top) if top else None
+    return resolved if resolved is not None else Path.cwd().resolve()
+
+
+def _venv_roots(repo: Path) -> tuple[Path, ...]:
+    roots: list[Path] = []
+    venv = _resolved(repo / ".venv")
+    if venv is not None:
+        roots.append(venv)
+    for raw in (sys.prefix, sys.exec_prefix):
+        prefix = _resolved(raw)
+        if prefix is not None and _under(prefix, repo):
+            roots.append(prefix)
+    return tuple(roots)
+
+
+def _in_venv(path: Path, roots: tuple[Path, ...]) -> bool:
+    return any(_under(path, root) for root in roots)
+
+
+def _lgcov_dir() -> Path:
+    import lgcov as pkg
+
+    file = getattr(pkg, "__file__", None)
+    if isinstance(file, str) and file:
+        resolved = _resolved(file)
+        if resolved is not None:
+            return resolved.parent
+    return Path(__file__).resolve().parent
+
+
+def _module_files(module: ModuleType) -> list[Path]:
+    found: list[Path] = []
+    file = getattr(module, "__file__", None)
+    if isinstance(file, str) and file:
+        found.append(Path(file))
+    raw = getattr(module, "__path__", None)
+    if raw is None:
+        return found
+    try:
+        entries = list(raw)
+    except Exception:  # a broken __path__ is still a loaded module we must inspect
+        return found
+    for entry in entries:
+        if isinstance(entry, str) and entry:
+            found.append(Path(entry))
+    return found
+
+
+def _lgcov_owned(module: ModuleType, pkg: Path) -> bool:
+    file = getattr(module, "__file__", None)
+    if not isinstance(file, str) or not file:
+        return False
+    resolved = _resolved(file)
+    return resolved is not None and _under(resolved, pkg)
+
+
+def _checkout_hit(
+    module: ModuleType,
+    repo: Path,
+    candidate: Path | None,
+    venvs: tuple[Path, ...],
+    pkg: Path,
+) -> Path | None:
+    if _lgcov_owned(module, pkg):
+        return None
+    for loc in _module_files(module):
+        resolved = _resolved(loc)
+        if resolved is None or _under(resolved, pkg) or _in_venv(resolved, venvs):
+            continue
+        if candidate is not None and _under(resolved, candidate):
+            continue
+        if _under(resolved, repo):
+            return resolved
+    return None
+
+
+def _remap_path_entry(entry: str, repo: Path, candidate: Path, venvs: tuple[Path, ...]) -> str:
+    here = Path.cwd() if entry == "" else Path(entry)
+    resolved = _resolved(here)
+    if resolved is None or _in_venv(resolved, venvs) or not _under(resolved, repo):
+        return entry
+    return str((candidate / resolved.relative_to(repo)).resolve())
+
+
+def _candidate_owned(module: ModuleType, candidate: Path, pkg: Path) -> bool:
+    if _lgcov_owned(module, pkg):
+        return False
+    for loc in _module_files(module):
+        resolved = _resolved(loc)
+        if resolved is not None and _under(resolved, candidate):
+            return True
+    return False
+
+
+def _begin_ref_imports(candidate: Path) -> _RefImportState:
+    repo = _repo_root()
+    venvs = _venv_roots(repo)
+    pkg = _lgcov_dir()
+    dest = candidate.resolve()
+    dropped = {
+        name: module
+        for name, module in list(sys.modules.items())
+        if isinstance(module, ModuleType)
+        and _checkout_hit(module, repo, None, venvs, pkg) is not None
+    }
+    state = _RefImportState(path=tuple(sys.path), modules=dropped, candidate=dest)
+    sys.path[:] = [_remap_path_entry(entry, repo, dest, venvs) for entry in sys.path]
+    for name in dropped:
+        sys.modules.pop(name, None)
+    return state
+
+
+def _end_ref_imports(state: _RefImportState) -> None:
+    sys.path[:] = list(state.path)
+    repo = _repo_root()
+    venvs = _venv_roots(repo)
+    pkg = _lgcov_dir()
+    dest = state.candidate
+    drop = [
+        name
+        for name, module in list(sys.modules.items())
+        if isinstance(module, ModuleType)
+        and (
+            _candidate_owned(module, dest, pkg)
+            or _checkout_hit(module, repo, dest, venvs, pkg) is not None
+        )
+    ]
+    for name in drop:
+        sys.modules.pop(name, None)
+    sys.modules.update(state.modules)
+
+
+def _ref_leak(candidate: Path) -> tuple[str, Path] | None:
+    repo = _repo_root()
+    venvs = _venv_roots(repo)
+    pkg = _lgcov_dir()
+    dest = candidate.resolve()
+    for name, module in list(sys.modules.items()):
+        if not isinstance(module, ModuleType):
+            continue
+        hit = _checkout_hit(module, repo, dest, venvs, pkg)
+        if hit is not None:
+            return name, hit
+    return None
+
+
+def _raise_ref_leak(args: argparse.Namespace) -> None:
+    tree = getattr(args, "ref_tree", None)
+    if not isinstance(tree, str) or not tree:
+        return
+    found = _ref_leak(Path(tree))
+    if found is not None:
+        raise _RefImportLeak(found[0], found[1])
+
+
+def _ref_checked(args: argparse.Namespace, run: CandidateRun) -> CandidateRun:
+    _raise_ref_leak(args)
+    return run
+
+
 def _materialize_sha(sha: str, dest: Path) -> None:
-    raw = subprocess.run(["git", "archive", sha], check=True, capture_output=True).stdout
+    raw = subprocess.run(
+        ["git", "-C", str(_repo_root()), "archive", sha], check=True, capture_output=True
+    ).stdout
     with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as archive:
         archive.extractall(dest, filter="data")
 
@@ -3285,7 +3494,15 @@ def _propose_cmd(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="lgcov propose")
     _round_args(ap)
     ap.add_argument("--policy-dir", help="checkout of the base: round, exposure, policy")
-    ap.add_argument("--ref", type=_candidate_arg, help="locked candidate SHA to gate")
+    ap.add_argument(
+        "--ref",
+        type=_candidate_arg,
+        help=(
+            "locked candidate SHA to gate; loaded with the current Python environment "
+            "(dependency changes are not installed). Files a node opens relative to the "
+            "current folder are still read from the current checkout"
+        ),
+    )
     ap.add_argument("--node", help="node id to overlay a prompt onto")
     ap.add_argument("--prompt", help="file whose contents replace that node's declared prompt")
     ap.add_argument(
@@ -3342,6 +3559,8 @@ def _propose_cmd(argv: list[str]) -> int:
     tmp_holder: tempfile.TemporaryDirectory[str] | None = None
     graph_override = args.graph
     graph_module: str | None = None
+    import_state: _RefImportState | None = None
+    ref_tree: str | None = None
     try:
         cfg_path = _policy_path(args, args.config)
         cfg = load_config(
@@ -3350,14 +3569,17 @@ def _propose_cmd(argv: list[str]) -> int:
         entry = cfg.graph_entrypoint
         file_path, _, attr = entry.rpartition(":")
         if args.ref:
-            here = _head(".")
-            if args.ref != here:
-                tmp_holder = tempfile.TemporaryDirectory(prefix="lgcov-propose-")
-                dest = Path(tmp_holder.name)
-                _materialize_sha(args.ref, dest)
-                file_path = str(dest / file_path)
-                graph_override = f"{file_path}:{attr}"
-                graph_module = "lgcov_propose_ref"
+            tmp_holder = tempfile.TemporaryDirectory(prefix="lgcov-propose-")
+            dest = Path(tmp_holder.name)
+            _materialize_sha(args.ref, dest)
+            here = Path.cwd().resolve()
+            top = _repo_root()
+            rel = here.relative_to(top) if _under(here, top) else Path()
+            file_path = str(dest / rel / file_path)
+            graph_override = f"{file_path}:{attr}"
+            graph_module = "lgcov_propose_ref"
+            ref_tree = str(dest)
+            import_state = _begin_ref_imports(dest)
         elif overlay:
             graph = _load_graph(entry, "lgcov_propose_base")
             recording_path = Path(cfg.cassette_dir) / "baseline.json"
@@ -3408,14 +3630,13 @@ def _propose_cmd(argv: list[str]) -> int:
             cassette_dir=args.cassette_dir or cfg.cassette_dir,
             k_gate_n=1 if args.optimiser_proposal else None,
             graph_module=graph_module,
+            ref_tree=ref_tree,
         )
         result = _ci_result(ci_args)
-    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
-        print(f"lgcov propose: {exc}", file=sys.stderr)
-        if tmp_holder is not None:
-            tmp_holder.cleanup()
-        return EXIT_ERROR
-    try:
+        if ref_tree is not None:
+            leak = _ref_leak(Path(ref_tree))
+            if leak is not None:
+                raise _RefImportLeak(leak[0], leak[1])
         taxonomy_path = args.taxonomy or cfg.taxonomy_path
         specs = (
             list(load_taxonomy(_policy_path(args, taxonomy_path)).kpi_specs)
@@ -3478,7 +3699,20 @@ def _propose_cmd(argv: list[str]) -> int:
         if state == "needs_human" and args.fail_on_inconclusive:
             return 1
         return 0
+    except _RefImportLeak as exc:
+        print(
+            "lgcov propose: --ref loaded "
+            f"{exc.module} from {exc.path}, which is the current checkout, "
+            "not the candidate tree",
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        print(f"lgcov propose: {exc}", file=sys.stderr)
+        return EXIT_ERROR
     finally:
+        if import_state is not None:
+            _end_ref_imports(import_state)
         if tmp_holder is not None:
             tmp_holder.cleanup()
 
