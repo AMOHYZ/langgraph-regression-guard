@@ -278,17 +278,31 @@ def _propose_temp_names() -> set[str]:
     return {p.name for p in root.iterdir() if p.is_dir() and p.name.startswith("lgcov-propose-")}
 
 
+def _unpack_modules() -> dict[str, ModuleType]:
+    found: dict[str, ModuleType] = {}
+    for name, module in sys.modules.items():
+        if isinstance(module, ModuleType) and any(
+            _in_candidate_unpack(loc) for loc in _module_paths(module)
+        ):
+            found[name] = module
+    return found
+
+
 def _assert_ref_imports_restored(
-    before_path: list[str], checkout_before: dict[str, ModuleType]
+    before_path: list[str],
+    checkout_before: dict[str, ModuleType],
+    unpack_before: dict[str, ModuleType],
 ) -> None:
     assert sys.path == before_path
+    # Overlay propose also writes into lgcov-propose-* and can leave
+    # lgcov_propose_overlay loaded. Only modules that appeared during this
+    # --ref run count as a candidate-tree leak.
     leftover = [
-        name
-        for name, module in sys.modules.items()
-        if isinstance(module, ModuleType)
-        and any(_in_candidate_unpack(loc) for loc in _module_paths(module))
+        name for name, module in _unpack_modules().items() if unpack_before.get(name) is not module
     ]
     assert leftover == []
+    ref_mod = sys.modules.get("lgcov_propose_ref")
+    assert ref_mod is None or unpack_before.get("lgcov_propose_ref") is ref_mod
     for name, module in checkout_before.items():
         assert sys.modules.get(name) is module, name
 
@@ -321,10 +335,11 @@ def test_ref_restores_sys_path_and_modules_after_success(
     _lock(head)
     before_path = list(sys.path)
     checkout_before = _checkout_modules(repo)
+    unpack_before = _unpack_modules()
     capsys.readouterr()
     code = lgcov_main(["propose", "--ref", head])
     assert code == 0
-    _assert_ref_imports_restored(before_path, checkout_before)
+    _assert_ref_imports_restored(before_path, checkout_before, unpack_before)
 
 
 def test_ref_restores_sys_path_and_modules_after_error(
@@ -338,10 +353,11 @@ def test_ref_restores_sys_path_and_modules_after_error(
     _lock(candidate)
     before_path = list(sys.path)
     checkout_before = _checkout_modules(repo)
+    unpack_before = _unpack_modules()
     capsys.readouterr()
     code = lgcov_main(["propose", "--ref", candidate])
     assert code == 2
-    _assert_ref_imports_restored(before_path, checkout_before)
+    _assert_ref_imports_restored(before_path, checkout_before, unpack_before)
 
 
 def test_ref_subfolder_src_layout_prompt_module_change_is_root_drift(
@@ -398,6 +414,7 @@ def test_ref_runtime_error_from_ci_result_restores_imports_and_temp(
     importlib.import_module("graph")
     before_path = list(sys.path)
     checkout_before = _checkout_modules(repo)
+    unpack_before = _unpack_modules()
     before_temps = _propose_temp_names()
     created: list[str] = []
     real_tmp = tempfile.TemporaryDirectory
@@ -438,7 +455,7 @@ def test_ref_runtime_error_from_ci_result_restores_imports_and_temp(
     try:
         with pytest.raises(RuntimeError, match="ci boom"):
             lgcov_main(["propose", "--ref", head])
-        _assert_ref_imports_restored(before_path, checkout_before)
+        _assert_ref_imports_restored(before_path, checkout_before, unpack_before)
         assert created
         assert all(not Path(name).exists() for name in created)
         assert _propose_temp_names() == before_temps
