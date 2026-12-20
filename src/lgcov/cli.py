@@ -1606,6 +1606,16 @@ def _gate_policy(args: argparse.Namespace) -> _GatePolicy | str:
         cfg = load_config(_policy_path(args, args.config), overrides)
     except (OSError, ValueError) as exc:
         return f"invalid lgcov.yaml: {exc}{from_base}"
+    checkout = getattr(args, "ref_checkout", None)
+    if isinstance(checkout, str) and checkout:
+        root = Path(checkout)
+        taxonomy = cfg.taxonomy_path
+        cfg = replace(
+            cfg,
+            cassette_dir=_checkout_abs(cfg.cassette_dir, root),
+            taxonomy_path=_checkout_abs(taxonomy, root) if taxonomy else None,
+            aa_false_alarms=_checkout_abs(cfg.aa_false_alarms, root),
+        )
     tier: Tier = args.tier or cfg.tier
     rules = tier_policy(tier, cfg.samples_per_case)
     budget = rules.budget if args.budget_seconds is None else args.budget_seconds
@@ -3285,6 +3295,7 @@ def _propose_ci_args(**over: object) -> argparse.Namespace:
         k_gate_n=None,
         graph_module=None,
         ref_tree=None,
+        ref_checkout=None,
     )
     for key, value in over.items():
         setattr(ns, key, value)
@@ -3305,6 +3316,10 @@ class _RefImportState:
     path: tuple[str, ...]
     modules: dict[str, ModuleType]
     candidate: Path
+    repo: Path
+
+
+_ref_repo: Path | None = None
 
 
 def _resolved(path: Path | str) -> Path | None:
@@ -3319,9 +3334,16 @@ def _under(path: Path, root: Path) -> bool:
 
 
 def _repo_root() -> Path:
+    if _ref_repo is not None:
+        return _ref_repo
     top = _git_out(".", "rev-parse", "--show-toplevel").strip()
     resolved = _resolved(top) if top else None
     return resolved if resolved is not None else Path.cwd().resolve()
+
+
+def _checkout_abs(path: str, checkout: Path) -> str:
+    file = Path(path)
+    return str(file if file.is_absolute() else (checkout / file).resolve())
 
 
 def _venv_roots(repo: Path) -> tuple[Path, ...]:
@@ -3416,6 +3438,7 @@ def _candidate_owned(module: ModuleType, candidate: Path, pkg: Path) -> bool:
 
 
 def _begin_ref_imports(candidate: Path) -> _RefImportState:
+    global _ref_repo
     repo = _repo_root()
     venvs = _venv_roots(repo)
     pkg = _lgcov_dir()
@@ -3426,16 +3449,18 @@ def _begin_ref_imports(candidate: Path) -> _RefImportState:
         if isinstance(module, ModuleType)
         and _checkout_hit(module, repo, None, venvs, pkg) is not None
     }
-    state = _RefImportState(path=tuple(sys.path), modules=dropped, candidate=dest)
+    state = _RefImportState(path=tuple(sys.path), modules=dropped, candidate=dest, repo=repo)
     sys.path[:] = [_remap_path_entry(entry, repo, dest, venvs) for entry in sys.path]
     for name in dropped:
         sys.modules.pop(name, None)
+    _ref_repo = repo
     return state
 
 
 def _end_ref_imports(state: _RefImportState) -> None:
+    global _ref_repo
     sys.path[:] = list(state.path)
-    repo = _repo_root()
+    repo = state.repo
     venvs = _venv_roots(repo)
     pkg = _lgcov_dir()
     dest = state.candidate
@@ -3451,6 +3476,7 @@ def _end_ref_imports(state: _RefImportState) -> None:
     for name in drop:
         sys.modules.pop(name, None)
     sys.modules.update(state.modules)
+    _ref_repo = None
 
 
 def _ref_leak(candidate: Path) -> tuple[str, Path] | None:
@@ -3499,8 +3525,9 @@ def _propose_cmd(argv: list[str]) -> int:
         type=_candidate_arg,
         help=(
             "locked candidate SHA to gate; loaded with the current Python environment "
-            "(dependency changes are not installed). Files a node opens relative to the "
-            "current folder are still read from the current checkout"
+            "(dependency changes are not installed). Candidate load and node runs use "
+            "the candidate tree as the current folder; lgcov's config, cassettes, "
+            "policy, and reports still come from the checkout"
         ),
     )
     ap.add_argument("--node", help="node id to overlay a prompt onto")
@@ -3561,6 +3588,9 @@ def _propose_cmd(argv: list[str]) -> int:
     graph_module: str | None = None
     import_state: _RefImportState | None = None
     ref_tree: str | None = None
+    ref_checkout: str | None = None
+    candidate_cwd: Path | None = None
+    checkout_cwd = Path.cwd()
     try:
         cfg_path = _policy_path(args, args.config)
         cfg = load_config(
@@ -3579,6 +3609,8 @@ def _propose_cmd(argv: list[str]) -> int:
             graph_override = f"{file_path}:{attr}"
             graph_module = "lgcov_propose_ref"
             ref_tree = str(dest)
+            ref_checkout = str(here)
+            candidate_cwd = dest / rel
             import_state = _begin_ref_imports(dest)
         elif overlay:
             graph = _load_graph(entry, "lgcov_propose_base")
@@ -3618,21 +3650,39 @@ def _propose_cmd(argv: list[str]) -> int:
             dest.write_text(rewritten, encoding="utf-8")
             graph_override = f"{dest}:{attr}"
             graph_module = "lgcov_propose_overlay"
+        checkout = Path(ref_checkout) if ref_checkout is not None else checkout_cwd
+        taxonomy = args.taxonomy or cfg.taxonomy_path
+        cassette_dir = args.cassette_dir or cfg.cassette_dir
+        if ref_tree is not None:
+            args.config = _checkout_abs(args.config, checkout)
+            taxonomy = _checkout_abs(taxonomy, checkout) if taxonomy else None
+            cassette_dir = _checkout_abs(cassette_dir, checkout)
+            args.bands = _checkout_abs(args.bands, checkout)
+            args.round = _checkout_abs(args.round, checkout)
+            args.exposure = _checkout_abs(args.exposure, checkout)
+            if args.policy_dir:
+                args.policy_dir = _checkout_abs(args.policy_dir, checkout)
         ci_args = _propose_ci_args(
             fail_on=args.fail_on,
             fail_on_inconclusive=args.fail_on_inconclusive,
             budget_seconds=args.budget_seconds,
             config=args.config,
-            taxonomy=args.taxonomy or cfg.taxonomy_path,
+            taxonomy=taxonomy,
             bands=args.bands,
             policy_dir=args.policy_dir,
             graph=graph_override,
-            cassette_dir=args.cassette_dir or cfg.cassette_dir,
+            cassette_dir=cassette_dir,
             k_gate_n=1 if args.optimiser_proposal else None,
             graph_module=graph_module,
             ref_tree=ref_tree,
+            ref_checkout=ref_checkout,
+            metrics_out=_checkout_abs(_METRICS, checkout) if ref_tree is not None else _METRICS,
+            report=_checkout_abs("report.md", checkout) if ref_tree is not None else "report.md",
         )
+        if candidate_cwd is not None:
+            os.chdir(candidate_cwd)
         result = _ci_result(ci_args)
+        os.chdir(checkout_cwd)
         if ref_tree is not None:
             leak = _ref_leak(Path(ref_tree))
             if leak is not None:
@@ -3711,6 +3761,7 @@ def _propose_cmd(argv: list[str]) -> int:
         print(f"lgcov propose: {exc}", file=sys.stderr)
         return EXIT_ERROR
     finally:
+        os.chdir(checkout_cwd)
         if import_state is not None:
             _end_ref_imports(import_state)
         if tmp_holder is not None:
