@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Behaviour change: `lgcov propose` defaults to `--fail-on harmed-root`.** Propose
+  no longer blocks a root that no check sees getting worse. A harmed root is
+  `blocked`; drift with no harm seen, unmeasured drift, and too-few-case
+  inconclusive observing checks are `needs_human` (exit 0 unless
+  `--fail-on-inconclusive`). `--fail-on root-drift` still blocks any root.
+  `lgcov ci` and `lgcov replay` defaults are unchanged.
 - **`lgcov propose --ref` runs the candidate in its own folder.** Candidate load and
   node runs use the unpacked `--ref` tree as the current folder, so a relative open
   such as `prompt.txt` reads the candidate file. lgcov's config, cassettes, policy,

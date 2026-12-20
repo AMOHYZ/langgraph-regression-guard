@@ -29,12 +29,19 @@ JSON goes to stdout. Schema: [guard-schema.json](guard-schema.json).
 
 `reasons[]` names the rule that set `state`:
 
-- root drift under fail-on (the demo: **root drift on `respond`**)
+- root drift under fail-on (the default names the harm: **root drift on `respond`:
+  unmeasured (only non-observing checks cover this node)**; `--fail-on root-drift`
+  still uses **root drift on `respond`**)
 - KPI BLOCK
 - pool violation
 - candidate not locked
 - inconclusive KPI
 - node has no declared prompt
+
+By default, `--fail-on` is `harmed-root`: a root is `blocked` only when a check
+sees it getting worse. Drift that no check proves harmful goes to a human
+(`needs_human`) with **exit 0**. Use `--fail-on root-drift` to block on any
+root, and `--fail-on-inconclusive` to fail when there are too few cases.
 
 INCONCLUSIVE is always `needs_human`, never `eligible`. Overlay (`--node --prompt`) is
 never `eligible`: it is capped at `needs_human` with reason **candidate not locked**,
@@ -78,5 +85,7 @@ label (T235 is out of scope). FakeJudge and uncalibrated model judges never BLOC
 
 The one-line `SYSTEM_PROMPT` change already in `src/lgcov/bench.py` (`PROMPT`) and
 `examples/demo_agent/graph.py`. A local commit of that tweak, passed as `--ref`, is
-blocked for **root drift on `respond`**, not a KPI BLOCK. Do not open a GitHub PR for
-the demo.
+no longer blocked under the default: `respond` is unmeasured because only
+non-observing checks cover it, so the state is `needs_human` and the exit code is
+0. `--fail-on root-drift` still blocks it for **root drift on `respond`**, not a
+KPI BLOCK. Do not open a GitHub PR for the demo.
