@@ -15,7 +15,7 @@ import sys
 import tarfile
 import tempfile
 from collections import Counter
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from importlib.metadata import version
@@ -1606,16 +1606,6 @@ def _gate_policy(args: argparse.Namespace) -> _GatePolicy | str:
         cfg = load_config(_policy_path(args, args.config), overrides)
     except (OSError, ValueError) as exc:
         return f"invalid lgcov.yaml: {exc}{from_base}"
-    checkout = getattr(args, "ref_checkout", None)
-    if isinstance(checkout, str) and checkout:
-        root = Path(checkout)
-        taxonomy = cfg.taxonomy_path
-        cfg = replace(
-            cfg,
-            cassette_dir=_checkout_abs(cfg.cassette_dir, root),
-            taxonomy_path=_checkout_abs(taxonomy, root) if taxonomy else None,
-            aa_false_alarms=_checkout_abs(cfg.aa_false_alarms, root),
-        )
     tier: Tier = args.tier or cfg.tier
     rules = tier_policy(tier, cfg.samples_per_case)
     budget = rules.budget if args.budget_seconds is None else args.budget_seconds
@@ -1668,6 +1658,18 @@ def _run_candidate(args: argparse.Namespace, policy: _GatePolicy, budget: Budget
     runs. Nothing here judges, compares or decides."""
     cfg = policy.cfg
     budget.seconds = policy.budget
+    cassette = Path(cfg.cassette_dir)
+    baseline = (cassette if cassette.is_absolute() else Path.cwd() / cassette) / "baseline.json"
+    with _candidate_folder(args):
+        run = _candidate_graph(args, policy, budget, baseline)
+    _raise_ref_leak(args)
+    return run
+
+
+def _candidate_graph(
+    args: argparse.Namespace, policy: _GatePolicy, budget: Budget, baseline: Path
+) -> CandidateRun:
+    cfg = policy.cfg
     try:
         # Exception: importing user graph code can raise anything.
         module_name = getattr(args, "graph_module", None)
@@ -1676,22 +1678,17 @@ def _run_candidate(args: argparse.Namespace, policy: _GatePolicy, budget: Budget
         )
         head = snapshot_from_compiled(graph)
     except Exception as exc:
-        _raise_ref_leak(args)
         msg = _harness_message("cannot load graph", exc) + _moved_graph(args, cfg)
         return CandidateRun(harness_error=msg)
-    _raise_ref_leak(args)
     graph_lines, graph_note = _base_diff(args.base_dir, cfg.graph_entrypoint, head)
     run = CandidateRun(
         tier=policy.tier, head=head, graph_lines=tuple(graph_lines), graph_note=graph_note
     )
     try:
-        path = Path(cfg.cassette_dir) / "baseline.json"
-        recording = recording_from_json(path.read_text(encoding="utf-8"))
+        recording = recording_from_json(baseline.read_text(encoding="utf-8"))
         runs = recording.runs
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        return _ref_checked(
-            args, replace(run, harness_error=_harness_message("cannot read baseline", exc))
-        )
+        return replace(run, harness_error=_harness_message("cannot read baseline", exc))
     kpi_nodes = None if policy.kpi_nodes is None else set(policy.kpi_nodes)
     found = lint(head, routers_of(graph), {s.node for r in runs for s in r.steps}, kpi_nodes)
     run = replace(  # T104: before replay; warnings only, it never blocks
@@ -1719,46 +1716,34 @@ def _run_candidate(args: argparse.Namespace, policy: _GatePolicy, budget: Budget
     except NodeError as exc:
         original = exc.raised
         if exc.transport:
-            return _ref_checked(args, replace(run, harness_error=original, harness_node=exc.node))
-        return _ref_checked(
-            args,
-            replace(run, crash=f"Node `{exc.node}` raised {original}", crash_node=exc.node),
-        )
+            return replace(run, harness_error=original, harness_node=exc.node)
+        return replace(run, crash=f"Node `{exc.node}` raised {original}", crash_node=exc.node)
     except UnsupportedError as exc:
-        return _ref_checked(args, replace(run, unsupported=(exc.unsupported.reason,)))
+        return replace(run, unsupported=(exc.unsupported.reason,))
     except Exception as exc:  # replay itself: no node or router raised it
-        return _ref_checked(
-            args,
-            replace(run, harness_error=_harness_message("replay failed outside node code", exc)),
-        )
+        return replace(run, harness_error=_harness_message("replay failed outside node code", exc))
     held = tuple(r.unsupported.reason for r in replays if r.unsupported is not None)
     if held:
-        return _ref_checked(
-            args,
-            replace(
-                run,
-                unsupported=held,
-                agent_seconds=perf_counter() - agent_start,
-                budget_hit=budget.hit,
-                channels=channel_fingerprints(graph) or None,
-            ),
+        return replace(
+            run,
+            unsupported=held,
+            agent_seconds=perf_counter() - agent_start,
+            budget_hit=budget.hit,
+            channels=channel_fingerprints(graph) or None,
         )
     probes = probe_steps(graph, runs, changed_nodes(graph, runs))  # T162: offline, no verdict
     probes += probe_units(graph, runs) if units else ()  # T193: units read the same way
     probes += probe_routers(graph, runs)  # T221: changed routers on base's router_state
     # T239: head's part fingerprints for the deciding job (schema 3 when any).
     head_parts = {name: part.get("fingerprint") for name, part in chat_parts(graph)[0].items()}
-    return _ref_checked(
-        args,
-        replace(
-            run,
-            fresh=tuple(FreshRun(r.steps, r.calls, r.halt) for r in replays),
-            probes=probes,
-            parts=head_parts or None,
-            channels=channel_fingerprints(graph) or None,
-            agent_seconds=perf_counter() - agent_start,
-            budget_hit=budget.hit,
-        ),
+    return replace(
+        run,
+        fresh=tuple(FreshRun(r.steps, r.calls, r.halt) for r in replays),
+        probes=probes,
+        parts=head_parts or None,
+        channels=channel_fingerprints(graph) or None,
+        agent_seconds=perf_counter() - agent_start,
+        budget_hit=budget.hit,
     )
 
 
@@ -3295,7 +3280,7 @@ def _propose_ci_args(**over: object) -> argparse.Namespace:
         k_gate_n=None,
         graph_module=None,
         ref_tree=None,
-        ref_checkout=None,
+        ref_cwd=None,
     )
     for key, value in over.items():
         setattr(ns, key, value)
@@ -3319,9 +3304,6 @@ class _RefImportState:
     repo: Path
 
 
-_ref_repo: Path | None = None
-
-
 def _resolved(path: Path | str) -> Path | None:
     try:
         return Path(path).resolve()
@@ -3334,16 +3316,9 @@ def _under(path: Path, root: Path) -> bool:
 
 
 def _repo_root() -> Path:
-    if _ref_repo is not None:
-        return _ref_repo
     top = _git_out(".", "rev-parse", "--show-toplevel").strip()
     resolved = _resolved(top) if top else None
     return resolved if resolved is not None else Path.cwd().resolve()
-
-
-def _checkout_abs(path: str, checkout: Path) -> str:
-    file = Path(path)
-    return str(file if file.is_absolute() else (checkout / file).resolve())
 
 
 def _venv_roots(repo: Path) -> tuple[Path, ...]:
@@ -3438,7 +3413,6 @@ def _candidate_owned(module: ModuleType, candidate: Path, pkg: Path) -> bool:
 
 
 def _begin_ref_imports(candidate: Path) -> _RefImportState:
-    global _ref_repo
     repo = _repo_root()
     venvs = _venv_roots(repo)
     pkg = _lgcov_dir()
@@ -3453,12 +3427,10 @@ def _begin_ref_imports(candidate: Path) -> _RefImportState:
     sys.path[:] = [_remap_path_entry(entry, repo, dest, venvs) for entry in sys.path]
     for name in dropped:
         sys.modules.pop(name, None)
-    _ref_repo = repo
     return state
 
 
 def _end_ref_imports(state: _RefImportState) -> None:
-    global _ref_repo
     sys.path[:] = list(state.path)
     repo = state.repo
     venvs = _venv_roots(repo)
@@ -3476,7 +3448,6 @@ def _end_ref_imports(state: _RefImportState) -> None:
     for name in drop:
         sys.modules.pop(name, None)
     sys.modules.update(state.modules)
-    _ref_repo = None
 
 
 def _ref_leak(candidate: Path) -> tuple[str, Path] | None:
@@ -3502,9 +3473,26 @@ def _raise_ref_leak(args: argparse.Namespace) -> None:
         raise _RefImportLeak(found[0], found[1])
 
 
-def _ref_checked(args: argparse.Namespace, run: CandidateRun) -> CandidateRun:
-    _raise_ref_leak(args)
-    return run
+def _ref_folder(args: argparse.Namespace) -> Path | None:
+    raw = getattr(args, "ref_cwd", None)
+    if isinstance(raw, str) and raw:
+        return Path(raw)
+    return None
+
+
+@contextlib.contextmanager
+def _candidate_folder(args: argparse.Namespace) -> Iterator[None]:
+    """Run candidate code in its unpack folder, then restore the checkout folder."""
+    folder = _ref_folder(args)
+    if folder is None:
+        yield
+        return
+    previous = os.getcwd()
+    os.chdir(folder)
+    try:
+        yield
+    finally:
+        os.chdir(previous)
 
 
 def _materialize_sha(sha: str, dest: Path) -> None:
@@ -3588,7 +3576,6 @@ def _propose_cmd(argv: list[str]) -> int:
     graph_module: str | None = None
     import_state: _RefImportState | None = None
     ref_tree: str | None = None
-    ref_checkout: str | None = None
     candidate_cwd: Path | None = None
     checkout_cwd = Path.cwd()
     try:
@@ -3609,7 +3596,6 @@ def _propose_cmd(argv: list[str]) -> int:
             graph_override = f"{file_path}:{attr}"
             graph_module = "lgcov_propose_ref"
             ref_tree = str(dest)
-            ref_checkout = str(here)
             candidate_cwd = dest / rel
             import_state = _begin_ref_imports(dest)
         elif overlay:
@@ -3650,18 +3636,8 @@ def _propose_cmd(argv: list[str]) -> int:
             dest.write_text(rewritten, encoding="utf-8")
             graph_override = f"{dest}:{attr}"
             graph_module = "lgcov_propose_overlay"
-        checkout = Path(ref_checkout) if ref_checkout is not None else checkout_cwd
         taxonomy = args.taxonomy or cfg.taxonomy_path
         cassette_dir = args.cassette_dir or cfg.cassette_dir
-        if ref_tree is not None:
-            args.config = _checkout_abs(args.config, checkout)
-            taxonomy = _checkout_abs(taxonomy, checkout) if taxonomy else None
-            cassette_dir = _checkout_abs(cassette_dir, checkout)
-            args.bands = _checkout_abs(args.bands, checkout)
-            args.round = _checkout_abs(args.round, checkout)
-            args.exposure = _checkout_abs(args.exposure, checkout)
-            if args.policy_dir:
-                args.policy_dir = _checkout_abs(args.policy_dir, checkout)
         ci_args = _propose_ci_args(
             fail_on=args.fail_on,
             fail_on_inconclusive=args.fail_on_inconclusive,
@@ -3675,14 +3651,9 @@ def _propose_cmd(argv: list[str]) -> int:
             k_gate_n=1 if args.optimiser_proposal else None,
             graph_module=graph_module,
             ref_tree=ref_tree,
-            ref_checkout=ref_checkout,
-            metrics_out=_checkout_abs(_METRICS, checkout) if ref_tree is not None else _METRICS,
-            report=_checkout_abs("report.md", checkout) if ref_tree is not None else "report.md",
+            ref_cwd=str(candidate_cwd) if candidate_cwd is not None else None,
         )
-        if candidate_cwd is not None:
-            os.chdir(candidate_cwd)
         result = _ci_result(ci_args)
-        os.chdir(checkout_cwd)
         if ref_tree is not None:
             leak = _ref_leak(Path(ref_tree))
             if leak is not None:
