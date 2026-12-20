@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from types import FunctionType
 from typing import Any, Literal
 
+from lgcov.drift_gate import check_observes_root
 from lgcov.sampling import KpiStats
 from lgcov.stats import Decision, ni_required_n, no_drop_cases
 
@@ -15,6 +16,7 @@ ProposeState = Literal["eligible", "blocked", "needs_human", "infra", "unsupport
 PROMPT_ATTRS: tuple[str, ...] = ("system_prompt", "prompt")
 PROMPT_PART_SUFFIXES: tuple[str, ...] = (".system_prompt", ".prompt")
 RECORD_HINT = "Run `lgcov guard --record` to record this candidate on the ledger."
+PROPOSE_FAIL_ON_DEFAULT = "harmed-root"
 
 
 @dataclass(frozen=True)
@@ -122,6 +124,58 @@ def apply_declared_prompt(source: str, found: DeclaredPrompt, new_prompt: str) -
     return source.replace(found.value, new_prompt.rstrip("\n"), 1)
 
 
+def _observing_kpis(
+    root: str,
+    kpi_nodes: Mapping[str, str] | None,
+    kpi_checks: Mapping[str, Mapping[str, object] | None] | None,
+    kpi_judges: Mapping[str, str] | None,
+    path: Sequence[str] | None,
+) -> tuple[str, ...]:
+    names: list[str] = []
+    for kpi, node in (kpi_nodes or {}).items():
+        if node != root:
+            continue
+        check = None if kpi_checks is None else kpi_checks.get(kpi)
+        judge = None if kpi_judges is None else kpi_judges.get(kpi)
+        if check_observes_root(root, check, path=path, judge=judge):
+            names.append(kpi)
+    return tuple(names)
+
+
+def _harmed_root_reason(
+    root: str,
+    observing: Sequence[str],
+    failed_kpis: frozenset[str],
+) -> str:
+    named = tuple(sorted(k for k in observing if k in failed_kpis))
+    if not named:
+        named = tuple(sorted(failed_kpis))
+    joined = ", ".join(named) if named else "an observing check"
+    return f"root drift on {root}: harmed by {joined}"
+
+
+def _no_harm_reason(
+    root: str,
+    observing: Sequence[str],
+    kpis: Mapping[str, ProposeKpi],
+    kpi_n: Mapping[str, int] | None,
+) -> str:
+    bits: list[str] = []
+    for name in sorted(observing):
+        row = kpis.get(name)
+        if row is None or row.verdict != "INCONCLUSIVE":
+            continue
+        n = None if kpi_n is None else kpi_n.get(name)
+        n_star = row.n_star
+        if n is not None and n_star is not None:
+            bits.append(f"{name}: inconclusive, {n} of {n_star}")
+        else:
+            bits.append(f"{name}: inconclusive")
+    if bits:
+        return f"root drift on {root}: no harm proven ({'; '.join(bits)})"
+    return f"root drift on {root}: no harm seen"
+
+
 def resolve_state(
     *,
     statistical: Decision | None,
@@ -131,8 +185,17 @@ def resolve_state(
     pools_edited: bool,
     unsupported: Sequence[str],
     infra: str,
-    fail_on: str = "root-drift",
+    fail_on: str = PROPOSE_FAIL_ON_DEFAULT,
     kpi_block: bool = False,
+    harm_status: Mapping[str, str] | None = None,
+    harm_reasons: Mapping[str, str] | None = None,
+    kpis: Sequence[ProposeKpi] = (),
+    kpi_nodes: Mapping[str, str] | None = None,
+    kpi_checks: Mapping[str, Mapping[str, object] | None] | None = None,
+    kpi_judges: Mapping[str, str] | None = None,
+    failed_kpis: Sequence[str] = (),
+    kpi_n: Mapping[str, int] | None = None,
+    path: Sequence[str] | None = None,
 ) -> tuple[str, tuple[str, ...]]:
     """The rule that sets proposal state. Overlay is capped at needs_human (never eligible)."""
     if infra:
@@ -148,6 +211,34 @@ def resolve_state(
             reasons.append("candidate not locked")
             return "needs_human", tuple(reasons)
         return "blocked", tuple(reasons)
+    if fail_on == "harmed-root" and drift_roots:
+        statuses = harm_status or {}
+        unmeasured_why = harm_reasons or {}
+        failed = frozenset(failed_kpis)
+        by_name = {row.name: row for row in kpis}
+        harmed = False
+        for node in drift_roots:
+            status = statuses.get(node, "unmeasured")
+            observing = _observing_kpis(node, kpi_nodes, kpi_checks, kpi_judges, path)
+            if status == "harmed":
+                harmed = True
+                reasons.append(_harmed_root_reason(node, observing, failed))
+            elif status == "no harm seen":
+                reasons.append(_no_harm_reason(node, observing, by_name, kpi_n))
+            else:
+                why = unmeasured_why.get(node, "no covering check")
+                reasons.append(f"root drift on {node}: unmeasured ({why})")
+        blocked = harmed or kpi_block or statistical == "BLOCK"
+        if kpi_block or statistical == "BLOCK":
+            reasons.append("KPI BLOCK")
+        elif statistical == "INCONCLUSIVE":
+            reasons.append("inconclusive KPI")
+        if overlay or not locked:
+            reasons.append("candidate not locked")
+            return "needs_human", tuple(reasons)
+        if blocked:
+            return "blocked", tuple(reasons)
+        return "needs_human", tuple(reasons)
     if kpi_block or statistical == "BLOCK":
         if overlay:
             return "needs_human", ("KPI BLOCK", "candidate not locked")

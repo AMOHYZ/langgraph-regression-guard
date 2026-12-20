@@ -79,10 +79,13 @@ def _run_propose(
     candidate: str,
     capsys: pytest.CaptureFixture[str],
     base: Path | None = None,
+    fail_on: str | None = None,
 ) -> tuple[int, dict[str, object], str]:
     args = ["propose", "--ref", candidate]
     if base is not None:
         args += ["--policy-dir", str(base)]
+    if fail_on is not None:
+        args += ["--fail-on", fail_on]
     capsys.readouterr()
     code = lgcov_main(args)
     captured = capsys.readouterr()
@@ -129,7 +132,7 @@ def test_ref_policy_dir_ignores_looser_checkout_lgcov_yaml(
     candidate = _harmful_candidate(repo)
     base = _policy_base(repo, tmp_path)
     Path("lgcov.yaml").write_text(LOOSE_CONFIG, encoding="utf-8")
-    code, doc, err = _run_propose(candidate, capsys, base)
+    code, doc, err = _run_propose(candidate, capsys, base, fail_on="root-drift")
     assert code == 1, (code, doc, err)
     assert doc["state"] == "blocked"
     assert any("root drift" in r and "respond" in r for r in _reasons(doc))
@@ -200,7 +203,7 @@ def test_ref_subfolder_policy_dir_ignores_looser_checkout_lgcov_yaml(
     agent = top / "agent"
     base = _policy_base(agent, tmp_path)
     Path("lgcov.yaml").write_text(LOOSE_CONFIG, encoding="utf-8")
-    code, doc, err = _run_propose(candidate, capsys, base)
+    code, doc, err = _run_propose(candidate, capsys, base, fail_on="root-drift")
     assert code == 1, (code, doc, err)
     assert doc["state"] == "blocked"
 
@@ -253,16 +256,24 @@ def test_ref_policy_dir_loosened_checkout_matches_untouched_checkout(
     _locked_base(repo, monkeypatch)
     candidate = _harmful_candidate(repo)
     base = _policy_base(repo, tmp_path)
-    untouched_code, untouched_doc, _ = _run_propose(candidate, capsys, base)
-    Path("lgcov.yaml").write_text(LOOSE_CONFIG, encoding="utf-8")
-    Path(TAXONOMY).write_text(LOOSE_TAXONOMY, encoding="utf-8")
-    loosened_code, loosened_doc, err = _run_propose(candidate, capsys, base)
-    assert (loosened_code, loosened_doc.get("state")) == (
-        untouched_code,
-        untouched_doc.get("state"),
-    ), (untouched_code, untouched_doc, loosened_code, loosened_doc, err)
-    assert untouched_code == 1
-    assert untouched_doc["state"] == "blocked"
+    original_config = Path("lgcov.yaml").read_text(encoding="utf-8")
+    original_taxonomy = Path(TAXONOMY).read_text(encoding="utf-8")
+    for fail_on, want_code, want_state in (
+        (None, 0, "needs_human"),
+        ("root-drift", 1, "blocked"),
+    ):
+        Path("lgcov.yaml").write_text(original_config, encoding="utf-8")
+        Path(TAXONOMY).write_text(original_taxonomy, encoding="utf-8")
+        untouched_code, untouched_doc, _ = _run_propose(candidate, capsys, base, fail_on=fail_on)
+        Path("lgcov.yaml").write_text(LOOSE_CONFIG, encoding="utf-8")
+        Path(TAXONOMY).write_text(LOOSE_TAXONOMY, encoding="utf-8")
+        loosened_code, loosened_doc, err = _run_propose(candidate, capsys, base, fail_on=fail_on)
+        assert (loosened_code, loosened_doc.get("state")) == (
+            untouched_code,
+            untouched_doc.get("state"),
+        ), (fail_on, untouched_code, untouched_doc, loosened_code, loosened_doc, err)
+        assert untouched_code == want_code
+        assert untouched_doc["state"] == want_state
 
 
 def test_ref_without_policy_dir_uses_checkout_policy_not_the_candidate_commit(

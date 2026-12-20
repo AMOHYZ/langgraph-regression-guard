@@ -82,7 +82,7 @@ def test_ref_src_layout_prompt_module_change_is_root_drift(
     _lock(candidate)
     monkeypatch.syspath_prepend(str((repo / "src").resolve()))
     capsys.readouterr()
-    code = lgcov_main(["propose", "--ref", candidate])
+    code = lgcov_main(["propose", "--ref", candidate, "--fail-on", "root-drift"])
     _assert_root_drift(code, capsys)
 
 
@@ -100,7 +100,7 @@ def test_ref_flat_layout_prompt_module_change_is_root_drift(
     _lock(candidate)
     monkeypatch.syspath_prepend("")
     capsys.readouterr()
-    code = lgcov_main(["propose", "--ref", candidate])
+    code = lgcov_main(["propose", "--ref", candidate, "--fail-on", "root-drift"])
     _assert_root_drift(code, capsys)
 
 
@@ -132,7 +132,7 @@ def test_ref_import_inside_node_sees_candidate_prompt(
     _lock(candidate)
     monkeypatch.syspath_prepend(str((repo / "src").resolve()))
     capsys.readouterr()
-    code = lgcov_main(["propose", "--ref", candidate])
+    code = lgcov_main(["propose", "--ref", candidate, "--fail-on", "root-drift"])
     _assert_root_drift(code, capsys)
 
 
@@ -221,7 +221,7 @@ def test_ref_head_with_dirty_tree_uses_the_commit(
     _lock(candidate)
     Path("graph.py").write_text(original, encoding="utf-8")
     capsys.readouterr()
-    code = lgcov_main(["propose", "--ref", candidate])
+    code = lgcov_main(["propose", "--ref", candidate, "--fail-on", "root-drift"])
     _assert_root_drift(code, capsys)
 
 
@@ -377,7 +377,7 @@ def test_ref_subfolder_src_layout_prompt_module_change_is_root_drift(
     _lock(candidate)
     monkeypatch.syspath_prepend(str((agent / "src").resolve()))
     capsys.readouterr()
-    code = lgcov_main(["propose", "--ref", candidate])
+    code = lgcov_main(["propose", "--ref", candidate, "--fail-on", "root-drift"])
     _assert_root_drift(code, capsys)
 
 
@@ -402,7 +402,7 @@ def test_ref_subfolder_shared_libs_prompt_change_is_root_drift(
     monkeypatch.syspath_prepend(str((agent / "src").resolve()))
     monkeypatch.syspath_prepend(str(libs.resolve()))
     capsys.readouterr()
-    code = lgcov_main(["propose", "--ref", candidate])
+    code = lgcov_main(["propose", "--ref", candidate, "--fail-on", "root-drift"])
     _assert_root_drift(code, capsys)
 
 
@@ -537,7 +537,7 @@ def test_ref_prompt_txt_relative_read_is_root_drift(
     _locked_base(repo, monkeypatch)
     candidate = _lock_prompt_file_candidate(repo)
     capsys.readouterr()
-    code = lgcov_main(["propose", "--ref", candidate])
+    code = lgcov_main(["propose", "--ref", candidate, "--fail-on", "root-drift"])
     _assert_root_drift(code, capsys)
 
 
@@ -548,7 +548,7 @@ def test_ref_subfolder_prompt_txt_relative_read_is_root_drift(
     _locked_agent(top, monkeypatch)
     candidate = _lock_prompt_file_candidate(top)
     capsys.readouterr()
-    code = lgcov_main(["propose", "--ref", candidate])
+    code = lgcov_main(["propose", "--ref", candidate, "--fail-on", "root-drift"])
     _assert_root_drift(code, capsys)
 
 

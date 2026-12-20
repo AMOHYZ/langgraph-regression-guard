@@ -259,6 +259,7 @@ from lgcov.pools import (
     pools_paths_edited,
 )
 from lgcov.propose import (
+    PROPOSE_FAIL_ON_DEFAULT,
     RECORD_HINT,
     ProposeNode,
     ProposeReport,
@@ -3247,7 +3248,7 @@ def _guard_cmd(argv: list[str]) -> int:
 def _propose_ci_args(**over: object) -> argparse.Namespace:
     """A Namespace `_ci_result` will accept: proposal mode, not a GitHub Action run."""
     ns = argparse.Namespace(
-        fail_on="root-drift",
+        fail_on=PROPOSE_FAIL_ON_DEFAULT,
         harness_error=None,
         live=False,
         coverage_out=None,
@@ -3525,7 +3526,12 @@ def _propose_cmd(argv: list[str]) -> int:
         action="store_true",
         help="K_gate=1 and print every KPI row (audit list); still GATE cases only",
     )
-    ap.add_argument("--fail-on", type=_fail_on_arg, default="root-drift", help="exit 1 on")
+    ap.add_argument(
+        "--fail-on",
+        type=_fail_on_arg,
+        default=PROPOSE_FAIL_ON_DEFAULT,
+        help=("exit 1 on harmed-root (default); --fail-on root-drift still exits 1 on any root"),
+    )
     ap.add_argument("--fail-on-inconclusive", action="store_true", help=_INCONCLUSIVE_HELP)
     ap.add_argument("--graph", help="<file.py>:<attr>; overrides graph_entrypoint")
     ap.add_argument("--cassette-dir", help="overrides cassette_dir")
@@ -3683,6 +3689,15 @@ def _propose_cmd(argv: list[str]) -> int:
         if not kpi_block and statistical == "BLOCK":
             statistical = "INCONCLUSIVE"
         pools_edited = _pools_edited(ci_args)
+        failed_kpis = tuple(
+            sorted(
+                {
+                    s.kpi
+                    for s in result.kpi_stats
+                    if s.new_failures or (s.blocking and s.decision == "BLOCK")
+                }
+            )
+        )
         state, reasons = resolve_state(
             statistical=statistical,
             drift_roots=result.root_drift,
@@ -3693,6 +3708,14 @@ def _propose_cmd(argv: list[str]) -> int:
             infra=result.harness_error,
             fail_on=args.fail_on,
             kpi_block=kpi_block,
+            harm_status=result.harm_status,
+            harm_reasons=result.harm_reasons,
+            kpis=kpis,
+            kpi_nodes={s.name: s.node for s in specs},
+            kpi_checks={s.name: s.check for s in specs},
+            kpi_judges={s.name: s.judge for s in specs},
+            failed_kpis=failed_kpis,
+            kpi_n={s.kpi: s.paired.n for s in result.kpi_stats if s.paired is not None},
         )
         if result.not_checked:
             why = "budget hit" if result.timing and result.timing.budget_hit else "diverged"
