@@ -150,7 +150,8 @@ def test_root_run_gets_v2_with_selects_and_never_sends_start_time() -> None:
     path, params, headers = fake.calls[0]
     assert path == f"/api/v2/runs/{FIXED_ID}"
     assert params["project_id"] == PROJECT_ID
-    assert params["select"] == ["ID", "NAME", "INPUTS", "ERROR"]
+    assert params["selects"] == ["ID", "NAME", "INPUTS", "ERROR"]
+    assert "select" not in params
     assert "start_time" not in params
     assert headers == {"x-api-key": KEY}
     assert KEY not in repr(LangSmith(KEY))

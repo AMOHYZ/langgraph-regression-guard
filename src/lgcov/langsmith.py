@@ -164,7 +164,7 @@ class LangSmith:
         path = f"/api/v2/runs/{trace_id}"
         body = self._get(
             path,
-            {"project_id": project_id, "select": list(REPLAY_SELECT)},
+            {"project_id": project_id, "selects": list(REPLAY_SELECT)},
             url=f"{v2_origin(self.url)}{path}",
             not_found=(
                 f"trace {trace_id} not found in project {project_id}; "
