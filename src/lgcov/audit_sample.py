@@ -84,10 +84,16 @@ class SamplePlan:
 
     @classmethod
     def from_candidates(cls, candidates: Sequence[AuditCandidate]) -> SamplePlan:
-        by_kind = {kind: 0 for kind in ("control", "disagreement", "abstention", "other")}
+        kinds: tuple[CandidateKind, ...] = (
+            "control",
+            "disagreement",
+            "abstention",
+            "other",
+        )
+        by_kind: dict[CandidateKind, int] = {kind: 0 for kind in kinds}
         for c in candidates:
             by_kind[c.kind] += 1
-        counts = tuple(ClassCount(kind, by_kind[kind]) for kind in by_kind)
+        counts = tuple(ClassCount(kind, by_kind[kind]) for kind in kinds)
         labelled = [c for c in candidates if c.human_fail is not None]
         positives = sum(1 for c in labelled if c.human_fail)
         negatives = len(labelled) - positives
@@ -109,9 +115,7 @@ def budget_table_markdown() -> str:
     for successes, n in _BUDGET_SCENARIOS:
         iv = budget_interval(successes, n)
         clears = "yes" if iv.lo >= BLOCKING_LOWER else "no"
-        lines.append(
-            f"| {successes}/{n} | {iv.lo:.3f} | {iv.hi:.3f} | {iv.width:.3f} | {clears} |"
-        )
+        lines.append(f"| {successes}/{n} | {iv.lo:.3f} | {iv.hi:.3f} | {iv.width:.3f} | {clears} |")
     return "\n".join(lines)
 
 
@@ -143,9 +147,7 @@ def _pick(ids: list[str], n: int, seed: int) -> tuple[str, ...]:
     return tuple(pool[: min(n, len(pool))])
 
 
-def diagnostic_sample(
-    candidates: Sequence[AuditCandidate], n: int, seed: int = 0
-) -> SampleResult:
+def diagnostic_sample(candidates: Sequence[AuditCandidate], n: int, seed: int = 0) -> SampleResult:
     """Prefer controls, then disagreements, then abstentions; fill from others."""
     if n < 0:
         raise ValueError("n must be >= 0")

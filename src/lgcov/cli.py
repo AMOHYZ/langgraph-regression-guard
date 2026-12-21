@@ -67,6 +67,13 @@ from lgcov.attribution import (
     score,
     shared_reducer_writers,
 )
+from lgcov.audit_sample import (
+    classify_rows,
+    diagnostic_sample,
+    format_class_counts,
+    record_representative_draw,
+    representative_sample,
+)
 from lgcov.bench_round import check as check_round
 from lgcov.bench_round import (
     exposures,
@@ -247,13 +254,6 @@ from lgcov.page_stub import (
     read_page_ledger,
     status_0_counts,
     unstable_page_counts,
-)
-from lgcov.audit_sample import (
-    classify_rows,
-    diagnostic_sample,
-    format_class_counts,
-    record_representative_draw,
-    representative_sample,
 )
 from lgcov.path_cost import (
     PathRun,

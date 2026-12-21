@@ -170,8 +170,7 @@ def parse_lineage(text: str) -> dict[str, LineageEntry]:
                 or isinstance(draw[1], bool)
             ):
                 raise ValueError(
-                    f"case {case_id}: audit_draw must be [mode, seed] with string mode "
-                    "and int seed"
+                    f"case {case_id}: audit_draw must be [mode, seed] with string mode and int seed"
                 )
             audit_draw = (draw[0], draw[1])
         out[case_id] = LineageEntry(pool, tuple(fitted), audit_draw)
