@@ -89,6 +89,44 @@ class MaxSteps:
         return _verdict(self.kpi, steps <= self.n, f"{steps} steps, max {self.n}")
 
 
+def _trace_steps(run: RunTrace) -> int:
+    """T327: a recorded unit, including a tool unit, is one step.
+
+    L2 traces already put tool units in `nodes`. `tools` is the separate name
+    list those checks read; adding it would count each tool twice.
+    """
+    return len(run.nodes)
+
+
+@dataclass(frozen=True)
+class PairedMaxSteps:
+    """T327: paired MaxSteps. Informational only: never a gate exit or a ci/propose default.
+
+    Reads head from node_output["trace"] and base from node_output["base_trace"].
+    Fails when head took more steps than base. Implements the Judge protocol.
+    """
+
+    kpi: KPI
+
+    def judge(self, node_input: NodeState, node_output: NodeState) -> Verdict:
+        if "base_trace" not in node_output:
+            raise JudgeInfraError("code judge: node_output has no 'base_trace'")
+        head = _trace_steps(_run(node_output))
+        try:
+            base = _trace_steps(parse_run(node_output["base_trace"]))
+        except ValueError as exc:
+            raise JudgeInfraError(f"code judge: {exc}") from None
+        extra = head - base
+        reason = f"informational: head {head} steps, base {base} steps, delta {extra:+d}"
+        return Verdict(
+            self.kpi,
+            "pass" if extra <= 0 else "fail",
+            1.0 if extra <= 0 else 0.0,
+            1.0,
+            {"reason": reason, "informational": True, "delta_steps": extra},
+        )
+
+
 def _in_order(kpi: KPI, kind: str, want: tuple[str, ...], seq: tuple[str, ...]) -> Verdict:
     """T197: pass when `want` is found in `seq` in this order; other steps may come between."""
     verb = "called" if kind == "tool" else "visited"

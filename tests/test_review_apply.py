@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from lgcov.cassette import recording_hash
 from lgcov.cli import _review_apply, main
 from lgcov.review_apply import blob_sha, changes_from_json, job_from_json
 
@@ -146,7 +147,8 @@ def test_accept_all_takes_every_drifted_node(tmp_path: Path, project: Project) -
     assert _review_apply(["--dir", str(out)]) == 0
     changes = changes_from_json((out / "changes.json").read_text(encoding="utf-8"))
     assert [row[0] for row in changes.rows] == ["a", "b"]
-    assert (out / "pr" / "cassettes" / "baseline.json").read_bytes() == project.accepted
+    written = (out / "pr" / "cassettes" / "baseline.json").read_text(encoding="utf-8")
+    assert recording_hash(written) == recording_hash(project.accepted.decode("utf-8"))
 
 
 def test_accept_of_an_unknown_node_is_answered_and_commits_nothing(

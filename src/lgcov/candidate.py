@@ -13,7 +13,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, fields, replace
 from typing import Literal
 
-from lgcov.cassette import Call, Cassette, Halt, How, ProbeStep, Step
+from lgcov.cassette import Call, Cassette, Halt, How, ProbeStep, Step, without_cost
 from lgcov.messages import decode, encode
 from lgcov.snapshot import GraphSnapshot
 
@@ -26,7 +26,20 @@ _WHYS: tuple[Literal["diverged", "budget"], ...] = ("diverged", "budget")
 _CALL = {"node", "how", "seconds", "rebind_skipped", "raised"}
 _RUN = {"steps", "calls", "halt"}
 _STEP = {"node", "output", "input", "code", "goto", "router"}  # T193's unit fields aren't schema 2
-_UNIT = _STEP | {"kind", "units", "routed", "router_state", "parts", "call_id", "status", "samples"}
+# T327: duration and tokens may be present; they are not compared and do not change a verdict.
+_UNIT = _STEP | {
+    "kind",
+    "units",
+    "routed",
+    "router_state",
+    "parts",
+    "call_id",
+    "status",
+    "samples",
+    "duration",
+    "tokens",
+}
+_STEP = _STEP | {"duration", "tokens"}
 _KINDS = (None, "node", "tool", "agent")
 _PROBE = {"run", "step", "node", "output", "goto", "raised"}
 _PROBE_3 = _PROBE - {"step"} | {"unit"}  # T193: a unit's position down the tree, not a step index
@@ -86,7 +99,7 @@ def _saved(value: object) -> object:
 
 def _run_body(run: FreshRun) -> dict[str, object]:
     return {
-        "steps": Cassette({}, list(run.steps)).body()["steps"],
+        "steps": Cassette({}, [without_cost(s) for s in run.steps]).body()["steps"],
         "calls": [asdict(c) for c in run.calls],
         "halt": asdict(run.halt) if run.halt else None,
     }

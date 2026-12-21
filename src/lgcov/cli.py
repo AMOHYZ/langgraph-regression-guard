@@ -139,6 +139,8 @@ from lgcov.cassette import (
     probe_units,
     record,
     recording_from_json,
+    recording_has_cost_fields,
+    recording_hash,
     recording_to_json,
     replay_run,
     route_changed_runs,
@@ -245,6 +247,13 @@ from lgcov.page_stub import (
     read_page_ledger,
     status_0_counts,
     unstable_page_counts,
+)
+from lgcov.path_cost import (
+    PathRun,
+    compare_path_cost,
+    format_path_cost,
+    path_run_from_cassette,
+    recorded_pass,
 )
 from lgcov.pools import (
     DEFAULT_GATE,
@@ -1491,11 +1500,53 @@ def _moved_graph(args: argparse.Namespace, cfg: Config) -> str:
     )
 
 
+def _cassette_mark(data: bytes) -> tuple[str, bytes | None] | bytes:
+    """Hash a recording without duration/tokens. Keep raw bytes when those fields are absent."""
+    try:
+        text = data.decode("utf-8")
+        digest = recording_hash(text)
+        raw = None if recording_has_cost_fields(text) else data
+        return digest, raw
+    except (UnicodeDecodeError, ValueError, json.JSONDecodeError, TypeError, KeyError):
+        return data
+
+
+def _cassette_content(folder: Path) -> dict[str, tuple[str, bytes | None] | bytes]:
+    """T327: cassette files with duration and tokens left out of each recording hash."""
+    return {name: _cassette_mark(data) for name, data in _tree(folder).items()}
+
+
+def _cassette_marks_differ(
+    here: dict[str, tuple[str, bytes | None] | bytes],
+    base: dict[str, tuple[str, bytes | None] | bytes],
+) -> bool:
+    if here.keys() != base.keys():
+        return True
+    for name, left in here.items():
+        right = base[name]
+        if left == right:
+            continue
+        if isinstance(left, tuple) and isinstance(right, tuple):
+            if left[0] != right[0]:
+                return True
+            # Hashes match: a clock or token field may explain the byte difference.
+            if left[1] is None or right[1] is None:
+                continue
+            if left[1] != right[1]:
+                return True
+            continue
+        return True
+    return False
+
+
 def _cassettes_edited(args: argparse.Namespace, cfg: Config) -> bool:
     """T154: this PR changed the expected outputs it is graded on. The gate still uses them,
-    or `cassette accept` could never pass in its own PR."""
+    or `cassette accept` could never pass in its own PR. T327: duration and tokens are not
+    expected outputs, so a clock or token difference alone is not an edit."""
     base = _policy_path(args, cfg.cassette_dir)
-    return bool(args.policy_dir) and _tree(Path(cfg.cassette_dir)) != _tree(Path(base))
+    return bool(args.policy_dir) and _cassette_marks_differ(
+        _cassette_content(Path(cfg.cassette_dir)), _cassette_content(Path(base))
+    )
 
 
 def _pools_edited(args: argparse.Namespace) -> bool:
@@ -3075,6 +3126,56 @@ def _metrics_cmd(argv: list[str]) -> int:
         print(f"lgcov metrics summary: {exc}", file=sys.stderr)
         return EXIT_ERROR
     print(format_summary(summarize(records)))
+    return 0
+
+
+def _path_cost_cmd(argv: list[str]) -> int:
+    """T327: read-only paired path cost. Never a ci/propose gate."""
+    ap = argparse.ArgumentParser(prog="lgcov path-cost")
+    ap.add_argument("base", help="BASE recording (baseline.json)")
+    ap.add_argument("head", help="HEAD recording")
+    ap.add_argument("--taxonomy", help="taxonomy.yaml; slices are KPI failure_mode ids")
+    args = ap.parse_args(argv)
+    try:
+        base = recording_from_json(Path(args.base).read_text(encoding="utf-8"))
+        head = recording_from_json(Path(args.head).read_text(encoding="utf-8"))
+        modes: list[tuple[str, tuple[str, ...]]] = [("all", ())]
+        specs_by_mode: dict[str, tuple[KPISpec, ...]] = {"all": ()}
+        if args.taxonomy:
+            tax = load_taxonomy(args.taxonomy)
+            modes = [
+                (
+                    mode.id,
+                    tuple(s.node for s in tax.kpi_specs if s.failure_mode == mode.id),
+                )
+                for mode in tax.failure_modes
+            ]
+            specs_by_mode = {
+                mode.id: tuple(s for s in tax.kpi_specs if s.failure_mode == mode.id)
+                for mode in tax.failure_modes
+            }
+    except (OSError, ValueError) as exc:
+        print(f"lgcov path-cost: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+
+    def in_slice(cassette: Cassette, nodes: tuple[str, ...]) -> bool:
+        if not nodes:
+            return True
+        names = {s.node for s in with_units(cassette.steps)}
+        return any(n == "final" or n in names for n in nodes)
+
+    def judged(cassette: Cassette, slice_: str) -> PathRun:
+        return path_run_from_cassette(
+            cassette, slice_, passed=recorded_pass(cassette, specs_by_mode.get(slice_, ()))
+        )
+
+    base_runs = [
+        judged(c, slice_) for slice_, nodes in modes for c in base.runs if in_slice(c, nodes)
+    ]
+    head_runs = [
+        judged(c, slice_) for slice_, nodes in modes for c in head.runs if in_slice(c, nodes)
+    ]
+    print(format_path_cost(compare_path_cost(base_runs, head_runs)), end="")
     return 0
 
 
@@ -5672,6 +5773,8 @@ def _command(argv: list[str]) -> int | None:
         return _bench_cmd(argv[1:])
     if argv[:1] == ["metrics"]:
         return _metrics_cmd(argv[1:])
+    if argv[:1] == ["path-cost"]:
+        return _path_cost_cmd(argv[1:])
     if argv[:1] == ["coverage"]:
         return _coverage_cmd(argv[1:])
     if argv[:1] == ["ci"]:
@@ -5819,6 +5922,7 @@ commands:
   pools check       exit 2 if optimiser and gate pools overlap or leak judge fit
   bench             score the root / propagated labels against hand-written ones
   metrics summary   summarize per-PR records: overridden blocks, label burden, cost, time
+  path-cost         paired HEAD vs BASE steps and recorded cost per taxonomy slice
   selfcheck         run the harness on fixtures whose outcome is known
 
 options:
