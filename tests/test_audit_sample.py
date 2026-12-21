@@ -61,8 +61,9 @@ def test_same_seed_yields_same_diagnostic_and_representative_samples() -> None:
     r2 = representative_sample(pool, n=10, seed=7)
     assert d1.case_ids == d2.case_ids
     assert r1.case_ids == r2.case_ids
-    assert diagnostic_sample(all_cands, n=8, seed=1).case_ids != diagnostic_sample(
-        all_cands, n=8, seed=2
+    # Seed divergence shows once the draw fills from `other` (specials alone can tie).
+    assert diagnostic_sample(all_cands, n=15, seed=1).case_ids != diagnostic_sample(
+        all_cands, n=15, seed=2
     ).case_ids
     assert representative_sample(pool, n=10, seed=1).case_ids != representative_sample(
         pool, n=10, seed=2

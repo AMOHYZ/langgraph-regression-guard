@@ -248,6 +248,13 @@ from lgcov.page_stub import (
     status_0_counts,
     unstable_page_counts,
 )
+from lgcov.audit_sample import (
+    classify_rows,
+    diagnostic_sample,
+    format_class_counts,
+    record_representative_draw,
+    representative_sample,
+)
 from lgcov.path_cost import (
     PathRun,
     compare_path_cost,
@@ -263,6 +270,7 @@ from lgcov.pools import (
     check_pools,
     current_judge_from_round,
     lineage_pool_mismatches,
+    lineage_to_json,
     load_cases,
     parse_lineage,
     pools_paths_edited,
@@ -5775,6 +5783,11 @@ def _command(argv: list[str]) -> int | None:
         return _metrics_cmd(argv[1:])
     if argv[:1] == ["path-cost"]:
         return _path_cost_cmd(argv[1:])
+    if argv[:2] == ["audit", "sample"]:
+        return _audit_sample_cmd(argv[2:])
+    if argv[:1] == ["audit"]:
+        print("lgcov audit: takes sample (lgcov audit sample)", file=sys.stderr)
+        return EXIT_ERROR
     if argv[:1] == ["coverage"]:
         return _coverage_cmd(argv[1:])
     if argv[:1] == ["ci"]:
@@ -5807,6 +5820,81 @@ def _command(argv: list[str]) -> int | None:
         )
         return EXIT_ERROR
     return None
+
+
+def _audit_sample_cmd(argv: list[str]) -> int:
+    """T138: diagnostic or representative audit draw. No auto-label, no LLM."""
+    ap = argparse.ArgumentParser(prog="lgcov audit sample")
+    ap.add_argument(
+        "--mode",
+        choices=("diagnostic", "representative"),
+        required=True,
+        help="diagnostic prefers controls/disagreements/abstentions; representative is random",
+    )
+    ap.add_argument("--n", type=int, required=True, help="how many case ids to draw")
+    ap.add_argument("--seed", type=int, default=0, help="RNG seed; same seed → same draw")
+    ap.add_argument("--labels", required=True, help="calibration labels CSV")
+    ap.add_argument(
+        "--controls",
+        default="",
+        help="comma-separated control case ids (T123)",
+    )
+    ap.add_argument(
+        "--abstained",
+        default="",
+        help="comma-separated case ids the judge abstained on",
+    )
+    ap.add_argument(
+        "--lineage",
+        default=DEFAULT_LINEAGE,
+        help="lineage.json; required with --write-lineage",
+    )
+    ap.add_argument(
+        "--write-lineage",
+        action="store_true",
+        help="stamp representative draws onto lineage (refused for diagnostic)",
+    )
+    args = ap.parse_args(argv)
+    if args.n < 0:
+        print("lgcov audit sample: --n must be >= 0", file=sys.stderr)
+        return EXIT_ERROR
+    try:
+        rows = read_labels(Path(args.labels).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        print(f"lgcov audit sample: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    controls = frozenset(x for x in args.controls.split(",") if x)
+    abstained = frozenset(x for x in args.abstained.split(",") if x)
+    plan = classify_rows(rows, control_ids=controls, abstained_ids=abstained)
+    print(format_class_counts(plan.counts))
+    if args.mode == "diagnostic":
+        if args.write_lineage:
+            print(
+                "lgcov audit sample: --write-lineage is for representative draws only",
+                file=sys.stderr,
+            )
+            return EXIT_ERROR
+        drawn = diagnostic_sample(plan.candidates, args.n, args.seed)
+    else:
+        drawn = representative_sample(plan.candidates, args.n, args.seed)
+        if args.write_lineage:
+            lineage_path = Path(args.lineage)
+            try:
+                lineage = (
+                    parse_lineage(lineage_path.read_text(encoding="utf-8"))
+                    if lineage_path.is_file()
+                    else {}
+                )
+                updated = record_representative_draw(lineage, drawn)
+                _write_atomic(lineage_path, lineage_to_json(updated))
+            except (OSError, ValueError) as exc:
+                print(f"lgcov audit sample: {exc}", file=sys.stderr)
+                return EXIT_ERROR
+            print(f"Wrote audit_draw on {len(drawn.case_ids)} case(s) in {lineage_path}.")
+    print(f"mode: {drawn.mode}  seed: {drawn.seed}  n: {len(drawn.case_ids)}")
+    for case_id in drawn.case_ids:
+        print(case_id)
+    return 0
 
 
 def _pools_check_cmd(argv: list[str]) -> int:
@@ -5920,6 +6008,7 @@ commands:
   guard             exit 2 if the gate round moved or this commit isn't locked in it
   propose           gate a proposal (--ref SHA, or --node ID --prompt FILE)
   pools check       exit 2 if optimiser and gate pools overlap or leak judge fit
+  audit sample      diagnostic or representative audit draw (T138)
   bench             score the root / propagated labels against hand-written ones
   metrics summary   summarize per-PR records: overridden blocks, label burden, cost, time
   path-cost         paired HEAD vs BASE steps and recorded cost per taxonomy slice
