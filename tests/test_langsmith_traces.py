@@ -53,17 +53,18 @@ def _query(runs: list[dict[str, object]], nxt: str | None = None) -> dict[str, o
 def _traces_fake(
     *,
     sessions: list[dict[str, object]] | None = None,
-    pages: list[Reply] | None = None,
+    pages: list[Reply | Exception] | None = None,
 ) -> Fake:
     found = sessions if sessions is not None else [_session(PROJECT_ID, PROJECT)]
-    query_pages = pages if pages is not None else [Reply(200, _query(TRACES))]
-    return Fake(
-        {
-            "/runs": [Reply(405, {"detail": "GET /runs is gone"})],
-            "/sessions": [Reply(200, found)],
-            "/runs/query": query_pages,
-        }
+    query_pages: list[Reply | Exception] = (
+        pages if pages is not None else [Reply(200, _query(TRACES))]
     )
+    routes: dict[str, list[Reply | Exception]] = {
+        "/runs": [Reply(405, {"detail": "GET /runs is gone"})],
+        "/sessions": [Reply(200, found)],
+        "/runs/query": query_pages,
+    }
+    return Fake(routes)
 
 
 def _cli_traces(
@@ -157,7 +158,10 @@ def test_traces_cursor_paging_stops_at_limit(monkeypatch: pytest.MonkeyPatch) ->
     assert "cursor" not in fake.posts[0][1]
     assert fake.posts[1][1]["cursor"] == "cur-2"
     assert fake.posts[1][1]["limit"] == 1  # never fetch past --limit
-    assert all(int(body["limit"]) <= 3 for _, body, _ in fake.posts)
+    for _, body, _ in fake.posts:
+        page_limit = body["limit"]
+        assert isinstance(page_limit, int)
+        assert page_limit <= 3
 
 
 def test_project_name_resolves_to_session_id(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -205,9 +209,7 @@ def test_cli_unknown_project_exits_2_without_a_stack(
     fake = Fake({"/sessions": [Reply(200, [])], "/runs": [Reply(405)]})
     _cli_traces(monkeypatch, fake)
     out = tmp_path / "traces.json"
-    assert (
-        main(["import", "langsmith", "--traces", "--project", "nope", "--out", str(out)]) == 2
-    )
+    assert main(["import", "langsmith", "--traces", "--project", "nope", "--out", str(out)]) == 2
     err = capsys.readouterr().err
     assert "no LangSmith project named `nope`" in err
     assert "HTTP 4" not in err

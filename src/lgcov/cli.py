@@ -1076,14 +1076,21 @@ def _import_langsmith(argv: list[str]) -> int:
     )
     ap.add_argument(
         "--project",
-        help="T198: with --traces, optional LangSmith project / session name filter",
+        help="T198: with --traces, LangSmith project name (or LANGSMITH_PROJECT)",
     )
     ap.add_argument(
         "--out",
         default=None,
         help="where the cases go (default cases.json, or replay-cases.json with --replay)",
     )
-    ap.add_argument("--limit", type=int, help="import at most this many examples or traces")
+    ap.add_argument(
+        "--limit",
+        type=int,
+        help=(
+            "import at most this many examples; with --traces, the N most recent "
+            "root runs, then sorted oldest first"
+        ),
+    )
     ap.add_argument("--split", help="import only this split of the dataset")
     args = ap.parse_args(argv)
     if args.limit is not None and args.limit < 1:
@@ -1122,7 +1129,8 @@ def _import_langsmith(argv: list[str]) -> int:
             return _import_replay(ls, Path(args.replay), Path(out_name))
         if args.traces:
             inputs, sidecar = traces_to_cases(ls.traces(args.limit, project=args.project))
-            source = "traces" + (f" (project `{args.project}`)" if args.project else "")
+            project = args.project or os.environ.get("LANGSMITH_PROJECT")
+            source = "traces" + (f" (project `{project}`)" if project else "")
         else:
             dataset_id = ls.dataset_id(args.dataset)
             inputs, sidecar = cases(ls.examples(dataset_id, args.limit, args.split))

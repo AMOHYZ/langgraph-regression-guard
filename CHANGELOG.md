@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **`lgcov import langsmith --traces` lists runs with POST `/runs/query` (T357).**
+  GET `/runs` now answers 405. `--project` is a project name, resolved with
+  GET `/sessions?name=`; without it, `LANGSMITH_PROJECT` is used. `--limit N`
+  is the N most recent root runs, then sorted oldest first.
 - **Audit sampler (T138).** `lgcov audit sample` draws a diagnostic set
   (controls, disagreements, abstentions) or a seeded representative set from
   calibration labels. Rates below a Wilson lower bound of 0.80 are `not
