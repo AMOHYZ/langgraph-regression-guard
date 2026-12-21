@@ -42,6 +42,8 @@ class CaseRecord:
 class LineageEntry:
     pool: str
     judges_fitted: tuple[str, ...] = ()
+    # T138: optional (mode, seed) when a representative audit draw selected this case
+    audit_draw: tuple[str, int] | None = None
 
 
 def normalise_case_text(text: str) -> str:
@@ -157,15 +159,34 @@ def parse_lineage(text: str) -> dict[str, LineageEntry]:
             raise ValueError(
                 f"case {case_id}: candidates_seen belongs in exposure.json, not lineage"
             )
-        out[case_id] = LineageEntry(pool, tuple(fitted))
+        draw = entry.get("audit_draw")
+        audit_draw: tuple[str, int] | None = None
+        if draw is not None:
+            if (
+                not isinstance(draw, list)
+                or len(draw) != 2
+                or not isinstance(draw[0], str)
+                or not isinstance(draw[1], int)
+                or isinstance(draw[1], bool)
+            ):
+                raise ValueError(
+                    f"case {case_id}: audit_draw must be [mode, seed] with string mode and int seed"
+                )
+            audit_draw = (draw[0], draw[1])
+        out[case_id] = LineageEntry(pool, tuple(fitted), audit_draw)
     return out
 
 
 def lineage_to_json(lineage: Mapping[str, LineageEntry]) -> str:
-    cases = {
-        case_id: {"pool": entry.pool, "judges_fitted": list(entry.judges_fitted)}
-        for case_id, entry in lineage.items()
-    }
+    cases: dict[str, dict[str, object]] = {}
+    for case_id, entry in lineage.items():
+        payload: dict[str, object] = {
+            "pool": entry.pool,
+            "judges_fitted": list(entry.judges_fitted),
+        }
+        if entry.audit_draw is not None:
+            payload["audit_draw"] = [entry.audit_draw[0], entry.audit_draw[1]]
+        cases[case_id] = payload
     return json.dumps({"version": VERSION, "cases": cases}, indent=2, sort_keys=True) + "\n"
 
 

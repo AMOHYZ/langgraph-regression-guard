@@ -45,7 +45,7 @@ flowchart LR
 ## Planned (not on main yet)
 
 - Case pools: optimiser and gate, with `lgcov pools check` and lineage
-  ([pools.md](pools.md)). Audit pool still planned (T138).
+  ([pools.md](pools.md)). Audit sampler: [audit-sample.md](audit-sample.md) (T138).
 - Eval pools as an input alongside the baseline cassettes.
 - An adoption path for each change: eligible → human approval → baseline update → merge →
   deploy.

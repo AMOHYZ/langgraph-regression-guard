@@ -827,7 +827,8 @@ uv run python -m lgcov.docs_lint      # docs/banned-phrases.txt and the tagline;
 
 - Sequential stopping (mSPRT) for the KPI gate.
 - Case pools: optimiser and gate folders with `lgcov pools check` and `lineage.json`
-  ([docs/pools.md](docs/pools.md)). Audit pool still planned.
+  ([docs/pools.md](docs/pools.md)). Audit sampler:
+  [docs/audit-sample.md](docs/audit-sample.md).
 - Eval pools as an input alongside the baseline cassettes.
 - An adoption path for each change: eligible → human approval → baseline update → merge →
   deploy.

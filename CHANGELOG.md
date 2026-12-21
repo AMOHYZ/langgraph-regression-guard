@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Audit sampler (T138).** `lgcov audit sample` draws a diagnostic set
+  (controls, disagreements, abstentions) or a seeded representative set from
+  calibration labels. Rates below a Wilson lower bound of 0.80 are `not
+  eligible`. Empty classes print as empty. Representative draws may stamp
+  `audit_draw` on `lineage.json`. Budget interval widths in
+  [docs/audit-sample.md](docs/audit-sample.md) are computed with `stats.wilson`.
+  No auto-labelling, LLM judges, or UI.
 - **`lgcov path-cost`.** Paired HEAD vs BASE step count, convergence, pass rate,
   and recorded wall time per taxonomy slice (`failure_mode`). Latency uses
   durations saved at record time; existing recordings have no durations, so

@@ -67,9 +67,16 @@ With `--policy-dir`, lineage and the round file are read from the base checkout.
 edits `lineage.json` or a pool folder, the verdict is `needs_human` (state `pools_edited`):
 not a pass.
 
+## Audit sampler (T138)
+
+`lgcov audit sample` draws a short diagnostic or representative label set from
+calibration rows, controls, and abstentions. Diagnostic prefers stress cases;
+representative is a seeded random draw and may stamp `audit_draw` onto
+`lineage.json`. See [audit-sample.md](audit-sample.md). Interval widths in that
+doc come from `stats.wilson`, not hand-typed figures.
+
 ## What this doesn't do
 
 - Importers that fill the pools (T147).
-- An audit pool or sampler (T138).
 - Auto-writing lineage from `lgcov calibrate` or `lgcov guard --record`.
 - Any change to gate statistics.
