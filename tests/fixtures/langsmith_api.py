@@ -1,5 +1,5 @@
-"""T103: a fake LangSmith for tests: it answers GETs and POST /runs/query from a queue of
-replies per path, and records every request. No network."""
+"""T103: a fake LangSmith for tests: it answers GETs and POST /api/v2/runs/query from a
+queue of replies per path, and records every request. No network."""
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field

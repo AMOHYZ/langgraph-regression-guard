@@ -8,8 +8,8 @@ report into the same inputs, fetching each kept root run (read-only).
 `lgcov ci` links the experiment on lgcov.yaml's dataset that ran on this commit: the
 newest whose metadata.git.commit, which the SDK's evaluate() records, is a commit it names.
 
-Read-only by construction: the client has get() and post() for `/runs/query` only, on the
-paths the langsmith SDK (0.14.12) reads. The key comes from LANGSMITH_API_KEY and only ever
+Read-only by construction: the client has get() and post() for `/api/v2/runs/query` only, on
+the paths the langsmith SDK reads. The key comes from LANGSMITH_API_KEY and only ever
 travels as the x-api-key header: no message, log, repr or exception holds it.
 """
 
@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from typing import Protocol
 from urllib.parse import urlsplit, urlunsplit
 
@@ -43,6 +44,10 @@ REPLAY_STATUSES = frozenset(
 )
 REPLAY_KEPT = frozenset({"fixed", "passes"})
 REPLAY_SELECT = ("ID", "NAME", "INPUTS", "ERROR")
+TRACE_SELECT = ("ID", "INPUTS", "OUTPUTS", "NAME", "START_TIME")
+TRACE_WINDOW = timedelta(days=14)  # LangSmith default retention; v2 otherwise keeps 24 h
+V2_PAGE_MAX = 1000
+V2_QUERY = "/api/v2/runs/query"
 
 
 class LangSmithError(Exception):
@@ -72,7 +77,7 @@ class GetClient(Protocol):
 
 @dataclass(frozen=True)
 class LangSmith:
-    """The LangSmith API, read-only: GETs, plus POST /runs/query to list traces."""
+    """The LangSmith API, read-only: GETs, plus POST /api/v2/runs/query to list traces."""
 
     key: str = field(repr=False)
     url: str = API_URL
@@ -122,6 +127,8 @@ class LangSmith:
                 continue
             if response.status_code == 404 and not_found is not None:
                 raise LangSmithError(not_found)
+            if response.status_code == 410:
+                raise LangSmithError(f"LangSmith: endpoint retired (HTTP 410 on {path})")
             if response.status_code >= 400:  # a bad key or request won't fix itself
                 raise LangSmithError(
                     f"LangSmith: HTTP {response.status_code} on {path} "
@@ -130,15 +137,15 @@ class LangSmith:
             return response.json()
         raise LangSmithError(f"LangSmith: {path} unreachable after {ATTEMPTS} attempts ({last})")
 
-    def _post(self, path: str, body: Mapping[str, object]) -> object:
+    def _post(self, path: str, body: Mapping[str, object], *, url: str | None = None) -> object:
         headers = {"x-api-key": self.key}
         if self.workspace:
             headers["X-Tenant-Id"] = self.workspace
         empty: Params = {}
         if self.client is not None:
-            return self._request(self.client, path, empty, headers, body=body)
+            return self._request(self.client, path, empty, headers, url, body=body)
         with httpx.Client() as client:
-            return self._request(client, path, empty, headers, body=body)
+            return self._request(client, path, empty, headers, url, body=body)
 
     def _items(self, path: str, params: Params, limit: int | None = None) -> Iterator[Item]:
         """A paginated list's items, up to limit, asking for no more than is left."""
@@ -196,27 +203,32 @@ class LangSmith:
             )
         return ids[0]
 
-    def _root_runs(self, session_id: str, limit: int | None) -> list[Item]:
-        """POST /runs/query for root runs in one project; follow cursors.next up to limit."""
+    def _root_runs(self, project_id: str, limit: int | None) -> list[Item]:
+        """POST /api/v2/runs/query for root runs; follow next_cursor up to limit."""
         got: list[Item] = []
         cursor: str | None = None
         left = limit
+        query_url = f"{v2_origin(self.url)}{V2_QUERY}"
+        min_start = (_utcnow() - TRACE_WINDOW).strftime("%Y-%m-%dT%H:%M:%SZ")
         while left is None or left > 0:
-            size = self.page if left is None else min(self.page, left)
+            size = min(self.page, V2_PAGE_MAX)
+            if left is not None:
+                size = min(size, left)
             body: dict[str, object] = {
-                "session": [session_id],
+                "project_ids": [project_id],
                 "is_root": True,
-                "limit": size,
-                "select": ["id", "inputs", "outputs", "name", "start_time"],
+                "page_size": size,
+                "selects": list(TRACE_SELECT),
+                "min_start_time": min_start,
             }
             if cursor is not None:
                 body["cursor"] = cursor
-            payload = self._post("/runs/query", body)
+            payload = self._post(V2_QUERY, body, url=query_url)
             if not isinstance(payload, dict):
-                raise LangSmithError("LangSmith: /runs/query didn't return an object")
-            runs = payload.get("runs")
+                raise LangSmithError(f"LangSmith: {V2_QUERY} didn't return an object")
+            runs = payload.get("items")
             if not isinstance(runs, list) or not all(isinstance(item, dict) for item in runs):
-                raise LangSmithError("LangSmith: /runs/query didn't return a list of objects")
+                raise LangSmithError(f"LangSmith: {V2_QUERY} didn't return a list of objects")
             got.extend(runs)
             if left is not None:
                 left -= len(runs)
@@ -224,8 +236,7 @@ class LangSmith:
                     break
             if not runs:
                 break
-            cursors = payload.get("cursors")
-            nxt = cursors.get("next") if isinstance(cursors, dict) else None
+            nxt = payload.get("next_cursor")
             if not isinstance(nxt, str) or not nxt:
                 break
             cursor = nxt
@@ -246,6 +257,11 @@ class LangSmith:
         if not isinstance(body, dict):
             raise LangSmithError(f"LangSmith run {trace_id}: the root run isn't an object")
         return body
+
+
+def _utcnow() -> datetime:
+    """Clock for the traces window; tests replace this so min_start_time is stable."""
+    return datetime.now(UTC)
 
 
 def from_env(client: GetClient | None = None) -> LangSmith | None:

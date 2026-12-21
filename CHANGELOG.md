@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **`lgcov import langsmith --traces` lists runs with POST `/api/v2/runs/query` (T357).**
+  Moves the traces query from v1 POST `/runs/query` to v2. The body sends
+  `project_ids`, `is_root`, `page_size`, uppercase `selects`, and an explicit
+  `min_start_time` of now minus 14 days (LangSmith default retention; v2
+  otherwise keeps only the last 24 hours). A 410 is reported as endpoint retired.
 - **`lgcov import langsmith --traces` lists runs with POST `/runs/query` (T357).**
   GET `/runs` now answers 405. `--project` is a project name, resolved with
   GET `/sessions?name=`; without it, `LANGSMITH_PROJECT` is used. `--limit N`

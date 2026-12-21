@@ -1088,7 +1088,7 @@ def _import_langsmith(argv: list[str]) -> int:
         type=int,
         help=(
             "import at most this many examples; with --traces, the N most recent "
-            "root runs, then sorted oldest first"
+            "root runs from the last 14 days, then sorted oldest first"
         ),
     )
     ap.add_argument("--split", help="import only this split of the dataset")
