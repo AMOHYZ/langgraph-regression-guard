@@ -98,11 +98,44 @@ class Step:
     call_id: str | None = None  # T239: a tool call's id, or for an agent the call that began it
     status: str | None = None  # T248: how a tool call ended; see TRANSIENT
     samples: list[Sample] | None = None  # T229: K re-runs on this input (`lgcov record --samples`)
+    # T327: live record-clock seconds, and tokens only when the run already exposed usage.
+    # Omitted when absent so a cassette recorded before this still loads. Not part of any
+    # cassette hash, node fingerprint, or stale check.
+    duration: float | None = field(default=None, compare=False)
+    tokens: int | None = field(default=None, compare=False)
 
 
 # A step always saves these. It saves any other field only when set, so a step without that field
 # saves byte for byte as before the field existed (T168 goto, T175 router, T193 a unit's fields).
 _ALWAYS = {"node", "output", "input", "code"}
+
+
+def _tokens_of(value: Any) -> int | None:
+    """T327: tokens from usage the run already exposed; None when it did not."""
+    found: list[int] = []
+
+    def take(item: Any) -> None:
+        if isinstance(item, BaseMessage):
+            usage = getattr(item, "usage_metadata", None)
+            if isinstance(usage, Mapping):
+                total = usage.get("total_tokens")
+                if isinstance(total, int):
+                    found.append(total)
+                    return
+                inn, out = usage.get("input_tokens"), usage.get("output_tokens")
+                if isinstance(inn, int) and isinstance(out, int):
+                    found.append(inn + out)
+            return
+        if isinstance(item, Mapping):
+            for nested in item.values():
+                take(nested)
+            return
+        if isinstance(item, list | tuple):
+            for nested in item:
+                take(nested)
+
+    take(value)
+    return sum(found) if found else None
 
 
 def _saved(step: dict[str, Any]) -> dict[str, Any]:
@@ -172,6 +205,31 @@ def recording_to_json(recording: Recording) -> str:
 
 def runs_to_json(runs: Sequence[Cassette]) -> str:
     return recording_to_json(Recording(list(runs)))
+
+
+# T327: optional cost fields. Stripped before every cassette content hash.
+COST_STEP_FIELDS = frozenset({"duration", "tokens"})
+
+
+def _without_cost_json(value: object) -> object:
+    if isinstance(value, dict):
+        return {k: _without_cost_json(v) for k, v in value.items() if k not in COST_STEP_FIELDS}
+    if isinstance(value, list):
+        return [_without_cost_json(v) for v in value]
+    return value
+
+
+def recording_hash(text: str) -> str:
+    """T327: content hash of a recording with duration and tokens left out."""
+    data = json.loads(text, object_hook=decode)
+    body = json.dumps(_without_cost_json(data), sort_keys=True, default=encode)
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+
+def without_cost(step: Step) -> Step:
+    """A copy of `step` with duration and tokens cleared, including units."""
+    units = None if step.units is None else [without_cost(u) for u in step.units]
+    return replace(step, duration=None, tokens=None, units=units)
 
 
 def recording_from_json(text: str) -> Recording:
@@ -1080,7 +1138,9 @@ class _ToolBag:
             served_message = deepcopy(hit.output)
             served_message.tool_call_id = call["id"]
             return served_message
+        start = time.perf_counter()
         result = execute(request)
+        seconds = time.perf_counter() - start
         status = result.status if isinstance(result, ToolMessage) else None
         output = deepcopy(result) if isinstance(result, ToolMessage) else _streamed(result)
         step = Step(
@@ -1091,6 +1151,8 @@ class _ToolBag:
             kind="tool",
             call_id=None if call.get("id") is None else str(call["id"]),
             status=status if isinstance(status, str) else None,
+            duration=seconds,
+            tokens=_tokens_of(output),
         )
         with self.lock:
             self.made.setdefault(parent, []).append(step)
@@ -1288,6 +1350,7 @@ def _run(
     calls: list[tuple[str, Any, Any, str | None, tuple[str, ...]]] = []
     tree = _Units(graph) if units and isinstance(graph, Pregel) else None
     log: list[Call] = []
+    live_times: list[tuple[str, tuple[str, ...], float]] = []  # T327: live calls only
     failures: list[tuple[str, Exception]] = []  # each attempt that raised: `Call`s hold no errors
     run = {"diverged": False, "live": False}  # diverged yet; on_divergence="live" took over
     halted: Halt | None = None  # on_divergence="fail" stopped the run here
@@ -1351,6 +1414,8 @@ def _run(
                 log.append(Call(name, how, seconds, skipped))
                 if budget is not None and hit is None:
                     budget.live.append(seconds)
+                if hit is None:  # T327: persist live record-clock seconds, never a served hit
+                    live_times.append((name, ns, seconds))
                 if key is not None:
                     calls.append((name, snapshot, out, code, ns))
             return out
@@ -1425,11 +1490,35 @@ def _run(
                     (i for i, c in enumerate(calls) if (c[0], c[4], _streamed(c[2])) == made), None
                 )
                 call = None if i is None else calls.pop(i)
+            duration: float | None = None
+            tokens: int | None = None
+            if call is not None:
+                with lock:
+                    j = next(
+                        (
+                            j
+                            for j, timed in enumerate(live_times)
+                            if timed[0] == path + node and timed[1] == ns
+                        ),
+                        None,
+                    )
+                    if j is not None:
+                        duration = live_times.pop(j)[2]
+                tokens = _tokens_of(update)
             if call is None:
                 step = Step(node, update, router=prints[names].get(node))
             else:
                 goto = _goto_saved(call[2].goto) if isinstance(call[2], Command) else None
-                step = Step(node, update, call[1], call[3], goto, prints[names].get(node))
+                step = Step(
+                    node,
+                    update,
+                    call[1],
+                    call[3],
+                    goto,
+                    prints[names].get(node),
+                    duration=duration,
+                    tokens=tokens,
+                )
             trip = routes.pop(path + node)
             if trip is not None:
                 step = replace(step, router_state=trip[0], routed=trip[1])
@@ -1599,6 +1688,8 @@ def replay_run(
     bad = steps_unsupported(fresh) or steps_unsupported(cassette.steps)
     if bad is not None:
         return Replay((), tuple(fresh), tuple(calls), halt, unsupported=bad)
+    # T327: replay (including a served hit) does not write durations onto fresh steps.
+    fresh = [without_cost(s) for s in fresh]
     try:
         return compared_run(cassette, fresh, calls, halt, ignore_paths)
     except TypeError as exc:

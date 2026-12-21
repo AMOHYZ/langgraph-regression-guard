@@ -246,6 +246,7 @@ from lgcov.page_stub import (
     status_0_counts,
     unstable_page_counts,
 )
+from lgcov.path_cost import compare_path_cost, format_path_cost, path_run_from_cassette
 from lgcov.pools import (
     DEFAULT_GATE,
     DEFAULT_LINEAGE,
@@ -3078,6 +3079,52 @@ def _metrics_cmd(argv: list[str]) -> int:
     return 0
 
 
+def _path_cost_cmd(argv: list[str]) -> int:
+    """T327: read-only paired path cost. Never a ci/propose gate."""
+    ap = argparse.ArgumentParser(prog="lgcov path-cost")
+    ap.add_argument("base", help="BASE recording (baseline.json)")
+    ap.add_argument("head", help="HEAD recording")
+    ap.add_argument("--taxonomy", help="taxonomy.yaml; slices are KPI failure_mode ids")
+    args = ap.parse_args(argv)
+    try:
+        base = recording_from_json(Path(args.base).read_text(encoding="utf-8"))
+        head = recording_from_json(Path(args.head).read_text(encoding="utf-8"))
+        modes: list[tuple[str, tuple[str, ...]]] = [("all", ())]
+        if args.taxonomy:
+            tax = load_taxonomy(args.taxonomy)
+            modes = [
+                (
+                    mode.id,
+                    tuple(s.node for s in tax.kpi_specs if s.failure_mode == mode.id),
+                )
+                for mode in tax.failure_modes
+            ]
+    except (OSError, ValueError) as exc:
+        print(f"lgcov path-cost: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+
+    def in_slice(cassette: Cassette, nodes: tuple[str, ...]) -> bool:
+        if not nodes:
+            return True
+        names = {s.node for s in with_units(cassette.steps)}
+        return any(n == "final" or n in names for n in nodes)
+
+    base_runs = [
+        path_run_from_cassette(c, slice_)
+        for slice_, nodes in modes
+        for c in base.runs
+        if in_slice(c, nodes)
+    ]
+    head_runs = [
+        path_run_from_cassette(c, slice_)
+        for slice_, nodes in modes
+        for c in head.runs
+        if in_slice(c, nodes)
+    ]
+    print(format_path_cost(compare_path_cost(base_runs, head_runs)), end="")
+    return 0
+
+
 _ROUND = "lgcov-round.yaml"
 _EXPOSURE = "exposure.json"
 
@@ -5672,6 +5719,8 @@ def _command(argv: list[str]) -> int | None:
         return _bench_cmd(argv[1:])
     if argv[:1] == ["metrics"]:
         return _metrics_cmd(argv[1:])
+    if argv[:1] == ["path-cost"]:
+        return _path_cost_cmd(argv[1:])
     if argv[:1] == ["coverage"]:
         return _coverage_cmd(argv[1:])
     if argv[:1] == ["ci"]:
@@ -5819,6 +5868,7 @@ commands:
   pools check       exit 2 if optimiser and gate pools overlap or leak judge fit
   bench             score the root / propagated labels against hand-written ones
   metrics summary   summarize per-PR records: overridden blocks, label burden, cost, time
+  path-cost         paired HEAD vs BASE steps and recorded cost per taxonomy slice
   selfcheck         run the harness on fixtures whose outcome is known
 
 options:

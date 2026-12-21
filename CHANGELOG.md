@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **`lgcov path-cost`.** Paired HEAD vs BASE step count, convergence, pass rate,
+  and recorded wall time per taxonomy slice (`failure_mode`). Latency uses
+  durations saved at record time; existing recordings have no durations, so
+  latency prints n/a with the source label rather than estimating. Informational
+  only: `lgcov ci` and `lgcov propose` defaults and exit codes are unchanged.
 - **Behaviour change: `lgcov propose` defaults to `--fail-on harmed-root`.** Propose
   no longer blocks a root that no check sees getting worse. A harmed root is
   `blocked`; drift with no harm seen, unmeasured drift, and too-few-case

@@ -248,6 +248,7 @@ LGCOV_COMMANDS = (
     "propose",
     "bench",
     "metrics summary",
+    "path-cost",
     "selfcheck",
 )
 
@@ -340,6 +341,14 @@ def test_graph_diff_help_is_still_graph_diffs(capsys: pytest.CaptureFixture[str]
 
 
 # T077: `lgcov record --inputs inputs.json` writes the baseline that `lgcov replay` reads.
+def _strip_cost(value: object) -> object:
+    if isinstance(value, dict):
+        return {k: _strip_cost(v) for k, v in value.items() if k not in {"duration", "tokens"}}
+    if isinstance(value, list):
+        return [_strip_cost(v) for v in value]
+    return value
+
+
 def _demo_config(tmp_path: Path) -> Path:
     cfg = tmp_path / "lgcov.yaml"
     cfg.write_text(
@@ -357,7 +366,9 @@ def test_cli_record_then_replay_round_trips(
     inputs.write_text('[{"question": "Where is my order?"}, {"question": "What are your hours?"}]')
     assert main(["record", "--config", str(cfg), "--inputs", str(inputs)]) == 0
     written = (tmp_path / "cassettes" / "baseline.json").read_text(encoding="utf-8")
-    assert written == Path(DEMO_BASELINE).read_text(encoding="utf-8")
+    assert _strip_cost(json.loads(written)) == _strip_cost(
+        json.loads(Path(DEMO_BASELINE).read_text(encoding="utf-8"))
+    )
     body = json.loads(written)
     assert (body["schema"], body["scheme"]) == (2, "ast")
     assert "graph" in body
@@ -372,7 +383,8 @@ def test_cli_record_schema_1_writes_runs_only(tmp_path: Path) -> None:
     assert main(["record", "--config", str(cfg), "--inputs", str(inputs), "--schema", "1"]) == 0
     body = json.loads((tmp_path / "cassettes" / "baseline.json").read_text(encoding="utf-8"))
     assert set(body) == {"runs"}
-    assert body["runs"] == json.loads(Path(DEMO_BASELINE).read_text(encoding="utf-8"))["runs"]
+    demo = json.loads(Path(DEMO_BASELINE).read_text(encoding="utf-8"))
+    assert _strip_cost(body["runs"]) == _strip_cost(demo["runs"])
 
 
 # T193: --schema 2 is the default. The flag still writes the same file. Schema 1 is --schema 1.
@@ -386,7 +398,8 @@ def test_cli_record_schema_2_writes_schema_scheme_and_graph(tmp_path: Path) -> N
     assert set(body) == {"schema", "scheme", "graph", "runs"}
     assert (body["schema"], body["scheme"]) == (2, SCHEME)
     assert body["graph"] == {"nodes": {"classify": {}, "lookup_order": {}, "respond": {}}}
-    assert body["runs"] == json.loads(Path(DEMO_BASELINE).read_text(encoding="utf-8"))["runs"]
+    demo = json.loads(Path(DEMO_BASELINE).read_text(encoding="utf-8"))
+    assert _strip_cost(body["runs"]) == _strip_cost(demo["runs"])
     assert recording_from_json(written).graph == body["graph"]
     assert main(["replay", "--config", str(cfg)]) == 0
 
@@ -543,6 +556,8 @@ def test_cli_accept_all_drifted(tmp_path: Path, capsys: pytest.CaptureFixture[st
     want = json.loads(before.replace('"A1"', '"A2"').replace('"B1"', '"B2"'))
     for step in (s for r in (*after["runs"], *want["runs"]) for s in r["steps"]):
         del step["code"]  # fingerprints of the edited code, so they change too
+        step.pop("duration", None)  # T327: live clock, not the accept itself
+        step.pop("tokens", None)
     assert after == want
     assert main(["replay", "--config", str(cfg)]) == 0
 
@@ -787,7 +802,9 @@ def test_cli_accept_from_a_candidate_file_writes_what_a_live_accept_writes(
     candidate = _candidate_file(cfg)
     (tmp_path / "graph.py").write_text(NOT_IMPORTABLE, encoding="utf-8")
     assert _accept(cfg, *which, "--candidate-in", str(candidate)) == 0
-    assert baseline.read_text(encoding="utf-8") == live
+    assert _strip_cost(json.loads(baseline.read_text(encoding="utf-8"))) == _strip_cost(
+        json.loads(live)
+    )
     assert (baseline.parent / "accept.md").is_file()
 
 

@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from types import ModuleType
 
+from lgcov.cassette import recording_hash
 from lgcov.snapshot import Edge, snapshot_from_compiled
 from lgcov.trace import record_trace
 
@@ -51,7 +52,8 @@ def test_committed_baseline_is_current_and_covers_both_branches() -> None:
     from examples.demo_agent.record import baseline_json
 
     text = baseline_json()
-    assert BASELINE.read_text(encoding="utf-8") == text  # re-run `make demo-baseline`
+    # T327: live durations differ each record; content hash leaves them out.
+    assert recording_hash(BASELINE.read_text(encoding="utf-8")) == recording_hash(text)
     runs = json.loads(text)["runs"]
     assert len(runs) == 2
     visited = {step["node"] for run in runs for step in run["steps"]}

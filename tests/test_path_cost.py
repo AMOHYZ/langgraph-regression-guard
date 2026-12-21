@@ -17,6 +17,7 @@ from lgcov.cassette import (
     Cassette,
     Step,
     changed_nodes,
+    record,
     recording_from_json,
     recording_hash,
     recording_to_json,
@@ -90,8 +91,7 @@ def test_extra_tool_call_is_plus_one_step_and_recorded_ms_even_if_convergence_is
     assert "+1" in text
     assert "40" in text
     assert "1.0" in text or "1.00" in text
-    judge = PairedMaxSteps(KPI_)
-    assert isinstance(judge, Judge) or hasattr(judge, "judge")
+    judge: Judge = PairedMaxSteps(KPI_)
     verdict = judge.judge(
         {},
         {
@@ -110,41 +110,23 @@ def test_served_replay_never_contributes_latency() -> None:
 
     cassette.py wrap: if hit is not None: return finish(_returned(hit))  # default seconds 0.0
     """
-    cassette = Cassette.from_json(
-        json.dumps(
-            {
-                "inputs": {"x": 1},
-                "steps": [
-                    {
-                        "node": "a",
-                        "output": {"x": 1},
-                        "input": {"x": 1},
-                        "code": None,
-                        "duration": 0.012,
-                    },
-                    {
-                        "node": "b",
-                        "output": {"x": 1},
-                        "input": {"x": 1},
-                        "code": None,
-                        "duration": 0.028,
-                    },
-                ],
-            }
-        )
-    )
+    recorded = record(linear(), {"x": 1})
+    body = json.loads(recorded.to_json())
+    stamped = (0.012, 0.028)
+    for i, step in enumerate(body["steps"]):
+        step["duration"] = stamped[i]
+    cassette = Cassette.from_json(json.dumps(body))
     replayed = replay_run(linear(), cassette, serve=True)
     assert all(call.how == "served" for call in replayed.calls)
     assert all(call.seconds == 0.0 for call in replayed.calls)
     bogus = tuple(replace(call, seconds=99.0) for call in replayed.calls)
     seconds, source = latency_of(cassette.steps, calls=bogus)
+    assert seconds is not None
     assert seconds == 0.040
     assert source == "recorded node durations"
     # Even if a caller summed the served call log, that is not the T327 latency.
     assert sum(call.seconds for call in bogus) == 198.0
-    missing, missing_source = latency_of(
-        [Step("a", {"x": 1}), Step("b", {"x": 1})], calls=bogus
-    )
+    missing, missing_source = latency_of([Step("a", {"x": 1}), Step("b", {"x": 1})], calls=bogus)
     assert missing is None
     assert "unavailable" in missing_source
     assert "n/a" in format_path_cost(
@@ -207,7 +189,11 @@ def test_old_cassette_loads_replays_and_cost_fields_do_not_change_hash_or_stale(
     hash, fingerprint, or stale result."""
     text = DEMO_BASELINE.read_text(encoding="utf-8")
     recording = recording_from_json(text)
-    assert all(step.duration is None and step.tokens is None for run in recording.runs for step in run.steps)
+    assert all(
+        step.duration is None and step.tokens is None
+        for run in recording.runs
+        for step in run.steps
+    )
     import importlib.util
 
     spec = importlib.util.spec_from_file_location("demo_agent_graph_t327", DEMO_GRAPH)
