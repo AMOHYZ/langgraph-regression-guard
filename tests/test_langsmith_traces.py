@@ -1,4 +1,4 @@
-"""T198: lgcov import langsmith --traces — fakes only; never print the API key."""
+"""T198 / T357: lgcov import langsmith --traces — fakes only; never print the API key."""
 
 from __future__ import annotations
 
@@ -11,6 +11,8 @@ from fixtures.langsmith_api import KEY, Fake, Reply
 from lgcov.cli import main
 from lgcov.langsmith import LangSmith, LangSmithError, from_env, traces_to_cases
 
+PROJECT = "support-prod"
+PROJECT_ID = "sess-1"
 TRACES: list[dict[str, object]] = [
     {
         "id": "run-2",
@@ -39,6 +41,46 @@ TRACES: list[dict[str, object]] = [
 ]
 
 
+def _session(sid: str, name: str) -> dict[str, object]:
+    return {"id": sid, "name": name}
+
+
+def _query(runs: list[dict[str, object]], nxt: str | None = None) -> dict[str, object]:
+    cursors: dict[str, object] = {"next": nxt} if nxt else {}
+    return {"runs": runs, "cursors": cursors}
+
+
+def _traces_fake(
+    *,
+    sessions: list[dict[str, object]] | None = None,
+    pages: list[Reply] | None = None,
+) -> Fake:
+    found = sessions if sessions is not None else [_session(PROJECT_ID, PROJECT)]
+    query_pages = pages if pages is not None else [Reply(200, _query(TRACES))]
+    return Fake(
+        {
+            "/runs": [Reply(405, {"detail": "GET /runs is gone"})],
+            "/sessions": [Reply(200, found)],
+            "/runs/query": query_pages,
+        }
+    )
+
+
+def _cli_traces(
+    monkeypatch: pytest.MonkeyPatch,
+    fake: Fake,
+    *,
+    project_env: str | None = None,
+) -> None:
+    monkeypatch.setattr("lgcov.cli._langsmith_client", fake)
+    monkeypatch.setenv("LANGSMITH_API_KEY", KEY)
+    monkeypatch.delenv("LANGSMITH_ENDPOINT", raising=False)
+    if project_env is None:
+        monkeypatch.delenv("LANGSMITH_PROJECT", raising=False)
+    else:
+        monkeypatch.setenv("LANGSMITH_PROJECT", project_env)
+
+
 def test_traces_to_cases_sorts_oldest_first_and_keeps_run_ids() -> None:
     inputs, sidecar = traces_to_cases(TRACES)
     assert [c["question"] for c in inputs] == [
@@ -49,30 +91,188 @@ def test_traces_to_cases_sorts_oldest_first_and_keeps_run_ids() -> None:
     assert [s["run_id"] for s in sidecar] == ["run-1", "run-2", "run-3"]
 
 
-def test_langsmith_traces_lists_root_runs(monkeypatch: pytest.MonkeyPatch) -> None:
-    fake = Fake({"/runs": [Reply(200, TRACES[:2])]})
+def test_traces_posts_runs_query_when_get_runs_is_405(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test 1: GET /runs is 405; POST /runs/query returns the roots."""
+    monkeypatch.delenv("LANGSMITH_PROJECT", raising=False)
+    fake = _traces_fake()
     ls = LangSmith(KEY, client=fake)
-    got = ls.traces(limit=2)
-    assert len(got) == 2
-    assert fake.calls[0][0] == "/runs"
-    assert fake.calls[0][1]["is_root"] == "true"
+    got = ls.traces(limit=3, project=PROJECT)
+    assert [run["id"] for run in got] == ["run-2", "run-1", "run-3"]
+    assert fake.posts[0][0] == "/runs/query"
+    body = fake.posts[0][1]
+    assert body["session"] == [PROJECT_ID]
+    assert body["is_root"] is True
+    assert body["limit"] == 3
+    assert "cursor" not in body
+    assert all(path != "/runs" for path, _, _ in fake.calls)
     assert KEY not in repr(LangSmith(KEY))
+    assert fake.posts[0][2]["x-api-key"] == KEY
 
 
 def test_cli_import_langsmith_traces_writes_cases(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    fake = Fake({"/runs": [Reply(200, TRACES)]})
-    monkeypatch.setattr("lgcov.cli._langsmith_client", fake)
-    monkeypatch.setenv("LANGSMITH_API_KEY", KEY)
+    fake = _traces_fake()
+    _cli_traces(monkeypatch, fake)
     out = tmp_path / "traces.json"
-    assert main(["import", "langsmith", "--traces", "--limit", "3", "--out", str(out)]) == 0
+    assert (
+        main(
+            [
+                "import",
+                "langsmith",
+                "--traces",
+                "--project",
+                PROJECT,
+                "--limit",
+                "3",
+                "--out",
+                str(out),
+            ]
+        )
+        == 0
+    )
     body = json.loads(out.read_text(encoding="utf-8"))
     assert len(body) == 3
     sidecar = json.loads(out.with_suffix(".langsmith.json").read_text(encoding="utf-8"))
-    assert sidecar[0]["run_id"] == "run-1"
+    assert [row["run_id"] for row in sidecar] == ["run-1", "run-2", "run-3"]
     printed = capsys.readouterr().out + capsys.readouterr().err
     assert KEY not in printed
+    assert fake.posts[0][0] == "/runs/query"
+
+
+def test_traces_cursor_paging_stops_at_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test 2: follow cursors.next, cap each page at what is left, stop at --limit."""
+    monkeypatch.delenv("LANGSMITH_PROJECT", raising=False)
+    first, second, third = TRACES[0], TRACES[1], TRACES[2]
+    fake = _traces_fake(
+        pages=[
+            Reply(200, _query([first, second], "cur-2")),
+            Reply(200, _query([third], "cur-3")),
+        ]
+    )
+    got = LangSmith(KEY, client=fake, page=2).traces(limit=3, project=PROJECT)
+    assert [run["id"] for run in got] == ["run-2", "run-1", "run-3"]
+    assert len(fake.posts) == 2
+    assert fake.posts[0][1]["limit"] == 2
+    assert "cursor" not in fake.posts[0][1]
+    assert fake.posts[1][1]["cursor"] == "cur-2"
+    assert fake.posts[1][1]["limit"] == 1  # never fetch past --limit
+    assert all(int(body["limit"]) <= 3 for _, body, _ in fake.posts)
+
+
+def test_project_name_resolves_to_session_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test 3: --project is a name; the query body sends the resolved id."""
+    monkeypatch.delenv("LANGSMITH_PROJECT", raising=False)
+    fake = _traces_fake()
+    LangSmith(KEY, client=fake).traces(limit=1, project=PROJECT)
+    assert fake.calls[0][0] == "/sessions"
+    assert fake.calls[0][1]["name"] == PROJECT
+    assert fake.posts[0][1]["session"] == [PROJECT_ID]
+    assert PROJECT not in fake.posts[0][1]["session"]
+
+
+def test_unknown_project_name_is_a_clear_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test 4: unknown name is a clear error, not an HTTP 4xx stack."""
+    monkeypatch.delenv("LANGSMITH_PROJECT", raising=False)
+    fake = Fake(
+        {
+            "/runs": [Reply(405)],
+            "/sessions": [Reply(200, [])],
+            "/runs/query": [Reply(200, _query(TRACES))],
+        }
+    )
+    with pytest.raises(LangSmithError, match="no LangSmith project named `nope`"):
+        LangSmith(KEY, client=fake).traces(limit=1, project="nope")
+    assert fake.posts == []
+
+
+def test_near_miss_session_name_is_no_match(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("LANGSMITH_PROJECT", raising=False)
+    fake = Fake(
+        {
+            "/sessions": [Reply(200, [_session("other", "support-prod-old")])],
+            "/runs/query": [Reply(200, _query(TRACES))],
+        }
+    )
+    with pytest.raises(LangSmithError, match="no LangSmith project named `support-prod`"):
+        LangSmith(KEY, client=fake).traces(limit=1, project=PROJECT)
+    assert fake.posts == []
+
+
+def test_cli_unknown_project_exits_2_without_a_stack(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = Fake({"/sessions": [Reply(200, [])], "/runs": [Reply(405)]})
+    _cli_traces(monkeypatch, fake)
+    out = tmp_path / "traces.json"
+    assert (
+        main(["import", "langsmith", "--traces", "--project", "nope", "--out", str(out)]) == 2
+    )
+    err = capsys.readouterr().err
+    assert "no LangSmith project named `nope`" in err
+    assert "HTTP 4" not in err
+    assert "Traceback" not in err
+    assert KEY not in err
+    assert not out.exists()
+
+
+def test_langsmith_project_env_is_used_when_flag_is_absent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test 6: no --project falls back to LANGSMITH_PROJECT."""
+    fake = _traces_fake()
+    _cli_traces(monkeypatch, fake, project_env=PROJECT)
+    out = tmp_path / "traces.json"
+    assert main(["import", "langsmith", "--traces", "--limit", "3", "--out", str(out)]) == 0
+    assert fake.calls[0][1]["name"] == PROJECT
+    assert fake.posts[0][1]["session"] == [PROJECT_ID]
+
+
+def test_traces_without_project_or_env_makes_no_http_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Test 6: neither --project nor LANGSMITH_PROJECT: error, and no HTTP."""
+    fake = _traces_fake()
+    _cli_traces(monkeypatch, fake)
+    out = tmp_path / "traces.json"
+    assert main(["import", "langsmith", "--traces", "--out", str(out)]) == 2
+    err = capsys.readouterr().err
+    assert "--project" in err
+    assert KEY not in err
+    assert fake.calls == []
+    assert fake.posts == []
+    assert not out.exists()
+
+
+def test_two_exact_project_matches_list_the_ids(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test 7: two exact name matches is a clear error listing the ids."""
+    monkeypatch.delenv("LANGSMITH_PROJECT", raising=False)
+    fake = Fake(
+        {
+            "/sessions": [
+                Reply(200, [_session("id-a", PROJECT), _session("id-b", PROJECT)]),
+            ],
+            "/runs/query": [Reply(200, _query(TRACES))],
+        }
+    )
+    with pytest.raises(LangSmithError, match="id-a") as caught:
+        LangSmith(KEY, client=fake).traces(limit=1, project=PROJECT)
+    message = str(caught.value)
+    assert "id-b" in message
+    assert PROJECT in message
+    assert fake.posts == []
+
+
+def test_endpoint_is_used_for_sessions_and_runs_query(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LANGSMITH_API_KEY", KEY)
+    monkeypatch.setenv("LANGSMITH_ENDPOINT", "https://eu.api.smith.langchain.com")
+    monkeypatch.delenv("LANGSMITH_PROJECT", raising=False)
+    fake = _traces_fake()
+    ls = from_env(fake)
+    assert ls is not None
+    ls.traces(limit=1, project=PROJECT)
+    assert fake.urls[0].startswith("https://eu.api.smith.langchain.com/sessions")
+    assert fake.urls[1].startswith("https://eu.api.smith.langchain.com/runs/query")
 
 
 def test_cli_import_langsmith_traces_requires_key(
@@ -90,9 +290,26 @@ def test_cli_import_langsmith_traces_requires_key(
 
 def test_from_env_never_embeds_key_in_error_message(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LANGSMITH_API_KEY", KEY)
-    fake = Fake({"/runs": [Reply(401, {"detail": "nope"})]})
+    monkeypatch.delenv("LANGSMITH_PROJECT", raising=False)
+    fake = Fake(
+        {
+            "/sessions": [Reply(401, {"detail": "nope"})],
+            "/runs": [Reply(401, {"detail": "nope"})],
+            "/runs/query": [Reply(401, {"detail": "nope"})],
+        }
+    )
     ls = from_env(fake)
     assert ls is not None
     with pytest.raises(LangSmithError) as caught:
-        ls.traces(limit=1)
+        ls.traces(limit=1, project=PROJECT)
     assert KEY not in str(caught.value)
+
+
+def test_limit_help_says_most_recent_root_runs_then_oldest_first(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit):
+        main(["import", "langsmith", "--help"])
+    text = capsys.readouterr().out
+    assert "most recent root runs" in text
+    assert "oldest first" in text
