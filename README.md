@@ -255,7 +255,7 @@ KPI that should catch it and its root and propagated labels, are in
 
 `lgcov import langsmith` turns a LangSmith dataset's examples into the cases `lgcov record
 --inputs` takes. It's read-only: dataset import uses GET; `--traces` lists runs with
-POST `/runs/query`.
+POST `/api/v2/runs/query` (root runs from the last 14 days).
 
 - **The key:** it comes from `LANGSMITH_API_KEY`.
 - **Region or self-hosting:** set `LANGSMITH_ENDPOINT` for an EU or self-hosted LangSmith.
