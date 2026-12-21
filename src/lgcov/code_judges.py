@@ -90,8 +90,12 @@ class MaxSteps:
 
 
 def _trace_steps(run: RunTrace) -> int:
-    """T327: a recorded unit, including a tool call, is one step."""
-    return len(run.nodes) + len(run.tools)
+    """T327: a recorded unit, including a tool unit, is one step.
+
+    L2 traces already put tool units in `nodes`. `tools` is the separate name
+    list those checks read; adding it would count each tool twice.
+    """
+    return len(run.nodes)
 
 
 @dataclass(frozen=True)

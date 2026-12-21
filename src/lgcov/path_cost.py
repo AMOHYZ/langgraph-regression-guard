@@ -18,6 +18,10 @@ from dataclasses import dataclass
 
 from lgcov.attribution import NodeLabels
 from lgcov.cassette import Call, Cassette, Step, with_units
+from lgcov.code_judges import CONTENT_CHECK_TYPES, check_in_scope, code_judge
+from lgcov.judges import JudgeInfraError
+from lgcov.messages import plain, run_tools, tools_for_node
+from lgcov.taxonomy import KPISpec
 
 LATENCY_RECORDED = "recorded node durations"
 LATENCY_UNAVAILABLE = "unavailable (cassette has no durations)"
@@ -100,7 +104,7 @@ def path_run_from_cassette(
     cassette: Cassette,
     slice_: str,
     *,
-    passed: bool | None = True,
+    passed: bool | None = None,
     infra: bool = False,
     labels: NodeLabels | None = None,
     spend_usd: float | None = None,
@@ -117,6 +121,69 @@ def path_run_from_cassette(
         spend_usd=spend_usd,
         labels=labels,
     )
+
+
+_NODE_SCOPED_TOOLS = frozenset({"tool_called", "tool_not_called"})
+
+
+def _code_case(cassette: Cassette, spec: KPISpec) -> dict[str, object] | None:
+    """The node_output a code check reads, built from the recording. None: unmeasured."""
+    units = with_units(cassette.steps)
+    kind = str((spec.check or {}).get("type", ""))
+    if kind in _NODE_SCOPED_TOOLS:
+        scoped = tools_for_node([(s.node, s.output) for s in units], spec.node)
+        if scoped is None:
+            return None
+        tools = scoped
+    else:
+        tools = run_tools([s.output for s in cassette.steps])
+    node_out: dict[str, object] = {"trace": {"nodes": [s.node for s in units], "tools": tools}}
+    if kind not in CONTENT_CHECK_TYPES:
+        return node_out
+    if spec.node == "final":
+        step = cassette.steps[-1] if cassette.steps else None
+    else:
+        step = next((s for s in units if s.node == spec.node), None)
+        if step is None:
+            step = next((s for s in cassette.steps if s.node == spec.node), None)
+    if step is None:
+        return None
+    output = step.output if isinstance(step.output, dict) else {"output": step.output}
+    held = plain(output)
+    if isinstance(held, dict):
+        node_out.update(held)
+    return node_out
+
+
+def recorded_pass(cassette: Cassette, specs: Sequence[KPISpec]) -> bool | None:
+    """Pass/fail from code checks on this recording. None: unknown, never treated as a pass.
+
+    A cassette stores no verdict. Only `judge: code` KPIs can be judged offline.
+    Any other judge, a skipped check, or no taxonomy leaves the run unknown.
+    A failed code check is a fail even if another KPI could not be judged.
+    """
+    if not specs:
+        return None
+    unknown = False
+    for spec in specs:
+        if spec.judge != "code" or spec.check is None:
+            unknown = True
+            continue
+        if not check_in_scope(spec.check, cassette.inputs):
+            unknown = True
+            continue
+        case = _code_case(cassette, spec)
+        if case is None:
+            unknown = True
+            continue
+        try:
+            verdict = code_judge(spec.to_kpi(), spec.check).judge(dict(cassette.inputs), case)
+        except (JudgeInfraError, ValueError):
+            unknown = True
+            continue
+        if verdict.label != "pass":
+            return False
+    return None if unknown else True
 
 
 def tokens_of(steps: Sequence[Step]) -> int | None:
@@ -297,9 +364,7 @@ def compare_path_cost(base: Sequence[PathRun], head: Sequence[PathRun]) -> PathC
                 head_p95_ms=_nearest_rank(h_ms, 95),
                 delta_ms=_delta_mean(h_ms, b_ms),
                 tokens=_mean([float(t) for t in (*b_tok, *h_tok)]) if b_tok or h_tok else None,
-                delta_tokens=_delta_mean(
-                    [float(t) for t in h_tok], [float(t) for t in b_tok]
-                ),
+                delta_tokens=_delta_mean([float(t) for t in h_tok], [float(t) for t in b_tok]),
                 spend_usd=_mean((*b_usd, *h_usd)) if b_usd or h_usd else None,
                 delta_usd=_delta_mean(h_usd, b_usd),
                 extra_nodes=_extra_nodes(b_runs, h_runs),

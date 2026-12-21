@@ -13,6 +13,12 @@ the slice mean. Pass rate is a separate column. Head and base each have their
 own convergence. A shorter run that failed the check is never the best path
 and never sets the shortest passing step count.
 
+A recording stores no check verdict. `lgcov path-cost` does not invent a
+pass. With `--taxonomy`, it judges `judge: code` KPIs from the recording
+(offline, no model call). Any other judge, a skipped check, or no
+`--taxonomy` leaves pass unknown: those runs are excluded and counted as
+incomplete. Pass rate and convergence then print n/a for that slice.
+
 Latency uses per-node durations saved at record time from the live record
 clock. A cassette-served replay is never timed: served nodes log about 0 ms
 and are ignored even if `Call.seconds` is present. **Existing recordings have

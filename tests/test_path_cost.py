@@ -10,6 +10,7 @@ import json
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
 from fixtures.graphs import linear
 
 from lgcov.attribution import NodeLabels
@@ -26,7 +27,13 @@ from lgcov.cassette import (
 )
 from lgcov.code_judges import PairedMaxSteps
 from lgcov.judges import KPI, Judge
-from lgcov.path_cost import PathRun, compare_path_cost, format_path_cost, latency_of
+from lgcov.path_cost import (
+    PathRun,
+    compare_path_cost,
+    format_path_cost,
+    latency_of,
+    path_run_from_cassette,
+)
 
 KPI_ = KPI.binary("steps", "one line", "paired max steps")
 DEMO = Path(__file__).resolve().parents[1] / "examples" / "demo_agent"
@@ -235,3 +242,174 @@ def test_old_cassette_loads_replays_and_cost_fields_do_not_change_hash_or_stale(
     assert "duration" not in text
     written = recording_to_json(recording)
     assert recording_hash(written) == before_hash
+
+
+_CODE_TAXONOMY = """\
+version: 1
+system: demo_agent
+failure_modes:
+  - id: respond_drift
+    description: The run responds.
+kpis:
+  - name: respond_runs
+    failure_mode: respond_drift
+    node: respond
+    judge: code
+    description: Every run ends by responding.
+    rubric: Did the run visit respond?
+    check: {type: node_visited, node: respond}
+"""
+
+_FAIL_TAXONOMY = """\
+version: 1
+system: demo_agent
+failure_modes:
+  - id: respond_drift
+    description: The run stays short.
+kpis:
+  - name: one_step
+    failure_mode: respond_drift
+    node: final
+    judge: code
+    description: The run takes at most one step.
+    rubric: Did the run stay within one step?
+    check: {type: max_steps, n: "1"}
+"""
+
+
+def test_path_run_from_cassette_does_not_assume_a_pass() -> None:
+    """GAP A: a cassette has no verdict. Unknown pass is not True."""
+    cassette = recording_from_json(DEMO_BASELINE.read_text(encoding="utf-8")).runs[0]
+    run = path_run_from_cassette(cassette, "respond_drift")
+    assert run.passed is None
+
+
+def test_path_cost_cli_without_taxonomy_does_not_invent_a_pass(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """GAP A: with no check, pass rate and convergence stay unknown; runs are incomplete."""
+    from lgcov.cli import main
+
+    assert main(["path-cost", str(DEMO_BASELINE), str(DEMO_BASELINE)]) == 0
+    out = capsys.readouterr().out
+    assert "1.00" not in out
+    assert "incomplete" in out
+    assert "2 incomplete" in out or "incomplete" in out
+
+
+def test_path_cost_cli_judges_code_checks_from_the_recording(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """GAP A: --taxonomy code checks judge the recording offline. A failing check is a fail."""
+    from lgcov.cli import main
+
+    passing = tmp_path / "pass.yaml"
+    failing = tmp_path / "fail.yaml"
+    passing.write_text(_CODE_TAXONOMY, encoding="utf-8")
+    failing.write_text(_FAIL_TAXONOMY, encoding="utf-8")
+    assert (
+        main(
+            [
+                "path-cost",
+                str(DEMO_BASELINE),
+                str(DEMO_BASELINE),
+                "--taxonomy",
+                str(passing),
+            ]
+        )
+        == 0
+    )
+    passed = capsys.readouterr().out
+    assert "1.00 / 1.00" in passed
+    assert (
+        main(
+            [
+                "path-cost",
+                str(DEMO_BASELINE),
+                str(DEMO_BASELINE),
+                "--taxonomy",
+                str(failing),
+            ]
+        )
+        == 0
+    )
+    failed = capsys.readouterr().out
+    assert "0.00 / 0.00" in failed
+    assert "1.00 / 1.00" not in failed
+
+
+def test_path_cost_cli_fake_judge_is_unknown_not_a_pass(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """GAP A: a non-code KPI cannot be judged from the recording, so it is not a pass."""
+    from lgcov.cli import main
+
+    taxonomy = DEMO / "taxonomy.yaml"
+    assert (
+        main(
+            [
+                "path-cost",
+                str(DEMO_BASELINE),
+                str(DEMO_BASELINE),
+                "--taxonomy",
+                str(taxonomy),
+            ]
+        )
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "1.00 / 1.00" not in out
+    assert "incomplete" in out
+
+
+def test_duration_or_tokens_alone_do_not_count_as_a_cassette_edit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GAP B: cassette-edit detection ignores duration and tokens; an output edit still counts."""
+    import argparse
+
+    from lgcov.cli import _cassettes_edited
+    from lgcov.config import Config
+
+    monkeypatch.chdir(tmp_path)
+    text = DEMO_BASELINE.read_text(encoding="utf-8")
+    base = tmp_path / "base" / "cassettes"
+    head = tmp_path / "cassettes"
+    base.mkdir(parents=True)
+    head.mkdir()
+    (base / "baseline.json").write_text(text, encoding="utf-8")
+    body = json.loads(text)
+    for run in body["runs"]:
+        for step in run["steps"]:
+            step["duration"] = 0.99
+            step["tokens"] = 7
+    (head / "baseline.json").write_text(json.dumps(body), encoding="utf-8")
+    args = argparse.Namespace(policy_dir="base")
+    cfg = Config(graph_entrypoint="graph.py:graph", cassette_dir="cassettes")
+    assert not _cassettes_edited(args, cfg)
+    body["runs"][0]["steps"][0]["output"] = {"needs_tool": False}
+    (head / "baseline.json").write_text(json.dumps(body), encoding="utf-8")
+    assert _cassettes_edited(args, cfg)
+
+
+def test_paired_max_steps_counts_recorded_units_on_a_real_trace() -> None:
+    """GAP C: L2 traces put tool units in nodes and also list tools. Count units once."""
+    judge: Judge = PairedMaxSteps(KPI_)
+    base = {
+        "nodes": ["classify", "lookup_order.lookup", "lookup_order", "respond"],
+        "tools": ["lookup"],
+    }
+    head = {
+        "nodes": [
+            "classify",
+            "lookup_order.lookup",
+            "lookup_order.extra",
+            "lookup_order",
+            "respond",
+        ],
+        "tools": ["lookup", "extra"],
+    }
+    verdict = judge.judge({}, {"trace": head, "base_trace": base})
+    # One extra recorded unit. Adding len(tools) would count the tool names again.
+    assert verdict.raw.get("delta_steps") == 1
+    assert "head 5 steps, base 4 steps" in str(verdict.raw.get("reason", ""))

@@ -226,6 +226,19 @@ def recording_hash(text: str) -> str:
     return hashlib.sha256(body.encode("utf-8")).hexdigest()
 
 
+def recording_has_cost_fields(text: str) -> bool:
+    """T327: True when any step or unit stores duration or tokens."""
+
+    def walk(value: object) -> bool:
+        if isinstance(value, dict):
+            return bool(COST_STEP_FIELDS & value.keys()) or any(walk(v) for v in value.values())
+        if isinstance(value, list):
+            return any(walk(v) for v in value)
+        return False
+
+    return walk(json.loads(text, object_hook=decode))
+
+
 def without_cost(step: Step) -> Step:
     """A copy of `step` with duration and tokens cleared, including units."""
     units = None if step.units is None else [without_cost(u) for u in step.units]
