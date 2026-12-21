@@ -254,7 +254,8 @@ KPI that should catch it and its root and propagated labels, are in
 ### Cases from a LangSmith dataset
 
 `lgcov import langsmith` turns a LangSmith dataset's examples into the cases `lgcov record
---inputs` takes. It's read-only: it makes GET requests and nothing else.
+--inputs` takes. It's read-only: dataset import uses GET; `--traces` lists runs with
+POST `/runs/query`.
 
 - **The key:** it comes from `LANGSMITH_API_KEY`.
 - **Region or self-hosting:** set `LANGSMITH_ENDPOINT` for an EU or self-hosted LangSmith.
@@ -275,9 +276,10 @@ lgcov record --inputs cases.json
 - **`--limit N`** imports at most N examples, and **`--split NAME`** imports only that
   split.
 - **Without the key**, it imports nothing and exits 2.
-- **`--traces`** imports recent root runs instead of a dataset:  
-  `lgcov import langsmith --traces --limit 3 --out .lgcov-langsmith-traces/cases.json`  
-  (that folder is gitignored). Optional `--project` filters by LangSmith project/session.
+- **`--traces`** imports recent root runs instead of a dataset. `--project NAME` or
+  `LANGSMITH_PROJECT` is required:  
+  `lgcov import langsmith --traces --project support-prod --limit 3 --out .lgcov-langsmith-traces/cases.json`  
+  (that folder is gitignored).
 
 ### Cases from a LangSmith replay
 

@@ -8,9 +8,9 @@ report into the same inputs, fetching each kept root run (read-only).
 `lgcov ci` links the experiment on lgcov.yaml's dataset that ran on this commit: the
 newest whose metadata.git.commit, which the SDK's evaluate() records, is a commit it names.
 
-Read-only by construction: the client has get() and nothing else, on the paths the
-langsmith SDK (0.14.12) reads. The key comes from LANGSMITH_API_KEY and only ever travels
-as the x-api-key header: no message, log, repr or exception holds it.
+Read-only by construction: the client has get() and post() for `/runs/query` only, on the
+paths the langsmith SDK (0.14.12) reads. The key comes from LANGSMITH_API_KEY and only ever
+travels as the x-api-key header: no message, log, repr or exception holds it.
 """
 
 from __future__ import annotations
@@ -60,10 +60,19 @@ class GetClient(Protocol):
         self, url: str, *, params: Params, headers: Mapping[str, str], timeout: float
     ) -> _Response: ...
 
+    def post(
+        self,
+        url: str,
+        *,
+        json: Mapping[str, object],
+        headers: Mapping[str, str],
+        timeout: float,
+    ) -> _Response: ...
+
 
 @dataclass(frozen=True)
 class LangSmith:
-    """The LangSmith API, read-only: GETs and nothing else."""
+    """The LangSmith API, read-only: GETs, plus POST /runs/query to list traces."""
 
     key: str = field(repr=False)
     url: str = API_URL
@@ -95,12 +104,16 @@ class LangSmith:
         headers: Mapping[str, str],
         url: str | None = None,
         not_found: str | None = None,
+        body: Mapping[str, object] | None = None,
     ) -> object:
         last = ""
         for _ in range(ATTEMPTS):
             try:
                 target = url if url is not None else f"{self.url.rstrip('/')}{path}"
-                response = client.get(target, params=params, headers=headers, timeout=TIMEOUT_S)
+                if body is None:
+                    response = client.get(target, params=params, headers=headers, timeout=TIMEOUT_S)
+                else:
+                    response = client.post(target, json=body, headers=headers, timeout=TIMEOUT_S)
             except httpx.HTTPError as exc:  # transport errors and timeouts: retry
                 last = f"{type(exc).__name__}: {exc}"
                 continue
@@ -116,6 +129,16 @@ class LangSmith:
                 )
             return response.json()
         raise LangSmithError(f"LangSmith: {path} unreachable after {ATTEMPTS} attempts ({last})")
+
+    def _post(self, path: str, body: Mapping[str, object]) -> object:
+        headers = {"x-api-key": self.key}
+        if self.workspace:
+            headers["X-Tenant-Id"] = self.workspace
+        empty: Params = {}
+        if self.client is not None:
+            return self._request(self.client, path, empty, headers, body=body)
+        with httpx.Client() as client:
+            return self._request(client, path, empty, headers, body=body)
 
     def _items(self, path: str, params: Params, limit: int | None = None) -> Iterator[Item]:
         """A paginated list's items, up to limit, asking for no more than is left."""
@@ -153,11 +176,60 @@ class LangSmith:
         return list(self._items("/sessions", {"reference_dataset": dataset_id}, EXPERIMENTS))
 
     def traces(self, limit: int | None = None, *, project: str | None = None) -> list[Item]:
-        """T198: recent root runs (traces), oldest-first after `traces_to_cases` sorts them."""
-        params: dict[str, str | int] = {"is_root": "true"}
-        if project:
-            params["session"] = project
-        return list(self._items("/runs", params, limit))
+        """T198 / T357: the N most recent root runs, then `traces_to_cases` sorts oldest first."""
+        name = (project or "").strip() or (os.environ.get("LANGSMITH_PROJECT") or "").strip()
+        if not name:
+            raise LangSmithError("--traces needs --project (or LANGSMITH_PROJECT)")
+        return self._root_runs(self._project_id(name), limit)
+
+    def _project_id(self, name: str) -> str:
+        """GET /sessions?name=; keep only an exact name match."""
+        found = list(self._items("/sessions", {"name": name}))
+        exact = [row for row in found if row.get("name") == name]
+        ids = [sid for row in exact if isinstance((sid := row.get("id")), str) and sid]
+        if not ids:
+            raise LangSmithError(f"no LangSmith project named `{name}`")
+        if len(ids) > 1:
+            listed = ", ".join(ids)
+            raise LangSmithError(
+                f"LangSmith project named `{name}` matches more than one id: {listed}"
+            )
+        return ids[0]
+
+    def _root_runs(self, session_id: str, limit: int | None) -> list[Item]:
+        """POST /runs/query for root runs in one project; follow cursors.next up to limit."""
+        got: list[Item] = []
+        cursor: str | None = None
+        left = limit
+        while left is None or left > 0:
+            size = self.page if left is None else min(self.page, left)
+            body: dict[str, object] = {
+                "session": [session_id],
+                "is_root": True,
+                "limit": size,
+                "select": ["id", "inputs", "outputs", "name", "start_time"],
+            }
+            if cursor is not None:
+                body["cursor"] = cursor
+            payload = self._post("/runs/query", body)
+            if not isinstance(payload, dict):
+                raise LangSmithError("LangSmith: /runs/query didn't return an object")
+            runs = payload.get("runs")
+            if not isinstance(runs, list) or not all(isinstance(item, dict) for item in runs):
+                raise LangSmithError("LangSmith: /runs/query didn't return a list of objects")
+            got.extend(runs)
+            if left is not None:
+                left -= len(runs)
+                if left <= 0:
+                    break
+            if not runs:
+                break
+            cursors = payload.get("cursors")
+            nxt = cursors.get("next") if isinstance(cursors, dict) else None
+            if not isinstance(nxt, str) or not nxt:
+                break
+            cursor = nxt
+        return got[:limit] if limit is not None else got
 
     def root_run(self, trace_id: str, project_id: str) -> Item:
         """GET /api/v2/runs/{trace_id}: the root run whose id is the trace id. No start_time."""
