@@ -286,6 +286,7 @@ from lgcov.propose import (
     report_to_json,
     resolve_state,
 )
+from lgcov.record_stale import format_stale, stale_rows
 from lgcov.review import Changes, ReviewDecision, apply_decision, reject_changes, unwritable
 from lgcov.review_apply import (
     FileChanges,
@@ -1382,7 +1383,13 @@ def _cassette_accept(argv: list[str]) -> int:
     print(summary, end="")
     print(f"wrote {path}")
     print(f"wrote {summary_path}")
-    # Every accept path stamps the shared accept record (approver + expiry).
+    return _stamp_accept_record(args, cfg, changed_nodes, "lgcov cassette accept")
+
+
+def _stamp_accept_record(
+    args: argparse.Namespace, cfg: Config, nodes: set[str], command: str
+) -> int:
+    """Every accept path stamps the shared accept record (approver + expiry)."""
     cr_path = Path(args.change_record) if args.change_record else Path("change-record.json")
     try:
         existing = load_change_record(cr_path) if cr_path.is_file() else None
@@ -1405,7 +1412,7 @@ def _cassette_accept(argv: list[str]) -> int:
                 or (existing.approval.candidate_hash if existing and existing.approval else "")
             ),
             approver=args.approver or "local",
-            nodes=tuple(sorted(changed_nodes)),
+            nodes=tuple(sorted(nodes)),
             expires_days=expires_days,
         )
         # Cassette accept updates the baseline; advance approved → baseline_updated.
@@ -1414,9 +1421,70 @@ def _cassette_accept(argv: list[str]) -> int:
         save_change_record(cr_path, stamped)
         print(f"wrote {cr_path}")
     except (OSError, ValueError, IllegalTransition) as exc:
-        print(f"lgcov cassette accept: change record: {exc}", file=sys.stderr)
+        print(f"{command}: change record: {exc}", file=sys.stderr)
         return EXIT_ERROR
     return 0
+
+
+def _cassette_dir_hashes(folder: Path) -> str:
+    lines = ["cassette_dir hashes:"]
+    for name, data in sorted(_tree(folder).items()):
+        lines.append(f"  {name} {hashlib.sha256(data).hexdigest()}")
+    return "\n".join(lines) + "\n"
+
+
+@fingerprint_session()
+def _cassette_record_stale(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(prog="lgcov cassette record-stale")
+    ap.add_argument("--config", default=DEFAULT_CONFIG, help="lgcov.yaml (optional)")
+    ap.add_argument("--cassette-dir", help="overrides cassette_dir from config")
+    ap.add_argument(
+        "--write",
+        action="store_true",
+        help="write the re-recorded baseline; default is a dry run",
+    )
+    ap.add_argument("--change-record", help="path to change-record.json (T155)")
+    args = ap.parse_args(argv)
+    args.expires_days = None
+    args.pr = 0
+    args.base_sha = None
+    args.candidate_sha = None
+    args.base_hash = None
+    args.candidate_hash = None
+    args.approver = ""
+    parts_table: dict[str, Part] | None = None
+    try:
+        cfg = load_config(args.config, {"cassette_dir": args.cassette_dir})
+        path = Path(cfg.cassette_dir) / "baseline.json"
+        recording = recording_from_json(path.read_text(encoding="utf-8"))
+        check_scheme(recording)
+        graph = _load_graph(cfg.graph_entrypoint)
+        fresh = [record(graph, run.inputs, units=recording.schema != 1) for run in recording.runs]
+        if recording.schema != 1:
+            parts_table, by_node = chat_parts(graph)
+            if by_node:
+                fresh = [attach_parts(r, by_node) for r in fresh]
+        rows = stale_rows(recording.runs, fresh, cfg.ignore_paths, cfg.mask_volatile_in_key)
+    except (OSError, ImportError, SyntaxError, ValueError, KeyError, TypeError) as exc:
+        print(f"lgcov cassette record-stale: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    print(format_stale(rows), end="")
+    folder = Path(cfg.cassette_dir)
+    if not args.write:
+        print(_cassette_dir_hashes(folder), end="")
+        print("dry-run: baseline not written")
+        return 0
+    written = (
+        Recording(fresh, 2, SCHEME, graph_shape(graph), parts_table or None)
+        if recording.schema != 1
+        else Recording(fresh)
+    )
+    path.write_text(recording_to_json(written), encoding="utf-8")
+    print(f"wrote {path}")
+    print(_cassette_dir_hashes(folder), end="")
+    return _stamp_accept_record(
+        args, cfg, {row.node for row in rows}, "lgcov cassette record-stale"
+    )
 
 
 def _check_accept_approval(args: argparse.Namespace) -> None:
@@ -5813,6 +5881,8 @@ def _command(argv: list[str]) -> int | None:
             file=sys.stderr,
         )
         return EXIT_ERROR
+    if argv[:2] == ["cassette", "record-stale"]:
+        return _cassette_record_stale(argv[2:])
     if argv[:1] == ["cassette"]:
         return _cassette_accept(argv[1:])
     if argv[:1] == ["guard"]:
@@ -5990,6 +6060,7 @@ commands:
   record            record a baseline: one cassette run per input in --inputs
   replay            replay the baseline and report root and propagated drift
   cassette accept   re-baseline drifted nodes (--nodes A,B or --all-drifted)
+  cassette record-stale  re-record, list stale fields; write only with --write
   ci                what the GitHub Action runs: replay, gates and the PR report
   verify-result     check a result from `lgcov ci` before its verdict is posted
   snapshot          print the graph's nodes and edges as a JSON snapshot

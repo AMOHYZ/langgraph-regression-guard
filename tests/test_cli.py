@@ -224,6 +224,7 @@ LGCOV_COMMANDS = (
     "record",
     "replay",
     "cassette accept",
+    "cassette record-stale",
     "ci",
     "verify-result",
     "snapshot",
