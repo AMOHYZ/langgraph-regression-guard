@@ -18,6 +18,8 @@ commit on the PR branch:
 | `/lgcov override --kpi tone --case run-0/respond --label fail` | Saves a label where the judge was wrong, and recalculates the judge's band | `lgcov review override` |
 | `/lgcov reject` | Puts the PR's cassettes back to the base's, undoing an accept | `lgcov review reject` |
 
+Use `lgcov cassette record-stale` instead of `accept` when a node's step count differs from the baseline, or when you want to review the field diff before writing (`--write`).
+
 None of the three runs the PR's code. They work from what lgcov's PR report already ran, and from
 the PR's files, read as data.
 

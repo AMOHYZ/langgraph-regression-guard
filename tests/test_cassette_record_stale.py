@@ -237,8 +237,9 @@ def test_record_stale_unchanged_graph_does_not_list_duration_or_tokens(
 
 
 def test_record_stale_write_updates_baseline_and_stamps_change_record(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.chdir(tmp_path)
     cfg, baseline = _project(tmp_path, AB_GRAPH)
     (tmp_path / "graph.py").write_text(AB_GRAPH.replace("B1", "B2"), encoding="utf-8")
     capsys.readouterr()

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **`lgcov cassette record-stale`.** Re-records the baseline in memory, lists per-run
+  node field adds, removes and changes paired by occurrence, and writes only with
+  `--write`. Dry-run prints cassette directory hashes. Timing, token and cost fields
+  are masked through the same `key_view` path replay uses (`ignore_paths` and
+  `mask_volatile_in_key`). Use it instead of `cassette accept` when step counts differ
+  or you want to review the diff before writing.
 - **`lgcov import langsmith --traces` lists runs with POST `/api/v2/runs/query` (T357).**
   Moves the traces query from v1 POST `/runs/query` to v2. The body sends
   `project_ids`, `is_root`, `page_size`, uppercase `selects`, and an explicit
