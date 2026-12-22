@@ -9,16 +9,20 @@ topic_overlap passes when the follow-up query shares at least MIN_SHARED_WORDS
 tokens with research_topic. query_not_repeat passes when SequenceMatcher
 similarity of the follow-up and the prior search_query is below MAX_SIMILARITY.
 Outputs starting with FALLBACK_PREFIX are out of scope for both checks.
-A check whose miss rate on in-scope steps is in [0.10, 0.60] is dropped;
-thresholds stay fixed.
+A check is a candidate only if its miss rate on in-scope steps is in
+[0.10, 0.60] inclusive. Outside that band it is DROP. Thresholds stay
+fixed. A check is kept only after Ahmed agrees on the 10 hand-read cases;
+this module cannot mark a check kept.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
+import random
 import re
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -30,7 +34,18 @@ MIN_SHARED_WORDS = 1
 MAX_SIMILARITY = 0.8
 DROP_LO = 0.10
 DROP_HI = 0.60
+SAMPLE_SEED = 343
+SAMPLE_PER_SIDE = 5
+SAMPLE_N = 10
 _WORD = re.compile(r"[a-z0-9]+")
+CANDIDATE = "candidate (in 10-60%; needs the 10-case read)"
+DROP = "DROP (outside 10-60%; thresholds not tuned)"
+KEEP_RULE = (
+    "A check is a candidate only if its base miss rate on in-scope steps is in "
+    "[0.10, 0.60] inclusive. Outside that band it is DROP. Thresholds stay "
+    "untouched. A check is KEPT only after Ahmed agrees on the 10 hand-read "
+    "cases; the code cannot mark it kept."
+)
 
 
 class MissingFieldError(ValueError):
@@ -50,12 +65,31 @@ class OccurrenceTally:
 
 
 @dataclass(frozen=True)
+class SampleRow:
+    topic: str
+    prior: str
+    query: str
+    verdict: str
+    sampled_as: str
+
+
+@dataclass(frozen=True)
+class ScoredStep:
+    topic: str
+    prior: str
+    query: str
+    topic_ok: bool
+    repeat_ok: bool
+
+
+@dataclass(frozen=True)
 class CheckDecision:
     name: str
     n: int
     fails: int
     miss_rate: float | None
-    dropped: bool
+    in_band: bool
+    sample: tuple[SampleRow, ...]
 
 
 @dataclass(frozen=True)
@@ -166,12 +200,67 @@ def _add(
     )
 
 
-def _decision(name: str, fails: int, n: int) -> CheckDecision:
+def _row(step: ScoredStep, *, ok: bool) -> SampleRow:
+    side = "pass" if ok else "fail"
+    return SampleRow(step.topic, step.prior, step.query, side, side)
+
+
+def sample_check(
+    steps: Sequence[ScoredStep],
+    *,
+    passed: Callable[[ScoredStep], bool],
+    seed: int = SAMPLE_SEED,
+) -> tuple[SampleRow, ...]:
+    """Stratified sample of in-scope steps for one check. Fallbacks are not passed in."""
+    fails = [step for step in steps if not passed(step)]
+    passes = [step for step in steps if passed(step)]
+    rng = random.Random(seed)
+    rng.shuffle(fails)
+    rng.shuffle(passes)
+    n_total = len(fails) + len(passes)
+    if n_total <= SAMPLE_N:
+        chosen_fail = fails
+        chosen_pass = passes
+    else:
+        take_fail = min(SAMPLE_PER_SIDE, len(fails))
+        take_pass = min(SAMPLE_PER_SIDE, len(passes))
+        chosen_fail = fails[:take_fail]
+        chosen_pass = passes[:take_pass]
+        need = SAMPLE_N - take_fail - take_pass
+        extra_fail = fails[take_fail:]
+        extra_pass = passes[take_pass:]
+        if need and take_fail < SAMPLE_PER_SIDE:
+            fill = extra_pass[:need]
+            chosen_pass = [*chosen_pass, *fill]
+            need -= len(fill)
+            extra_pass = extra_pass[len(fill) :]
+        if need and take_pass < SAMPLE_PER_SIDE:
+            fill = extra_fail[:need]
+            chosen_fail = [*chosen_fail, *fill]
+            need -= len(fill)
+            extra_fail = extra_fail[len(fill) :]
+        if need:
+            fill = extra_fail[:need]
+            chosen_fail = [*chosen_fail, *fill]
+            need -= len(fill)
+        if need:
+            chosen_pass = [*chosen_pass, *extra_pass[:need]]
+    return tuple(_row(step, ok=False) for step in chosen_fail) + tuple(
+        _row(step, ok=True) for step in chosen_pass
+    )
+
+
+def _decision(
+    name: str,
+    fails: int,
+    n: int,
+    sample: tuple[SampleRow, ...],
+) -> CheckDecision:
     if n == 0:
-        return CheckDecision(name, 0, 0, None, False)
+        return CheckDecision(name, 0, 0, None, False, ())
     rate = fails / n
-    dropped = DROP_LO <= rate <= DROP_HI
-    return CheckDecision(name, n, fails, rate, dropped)
+    in_band = DROP_LO <= rate <= DROP_HI
+    return CheckDecision(name, n, fails, rate, in_band, sample)
 
 
 def score_recording(recording: Mapping[str, object]) -> Report:
@@ -184,6 +273,7 @@ def score_recording(recording: Mapping[str, object]) -> Report:
     topic_fails = 0
     repeat_fails = 0
     in_scope = 0
+    scored: list[ScoredStep] = []
     for run in runs:
         if not isinstance(run, Mapping):
             raise MissingFieldError("run is not a mapping")
@@ -211,6 +301,7 @@ def score_recording(recording: Mapping[str, object]) -> Report:
             in_scope += 1
             topic_fails += int(not topic_ok)
             repeat_fails += int(not repeat_ok)
+            scored.append(ScoredStep(topic, prior, query, topic_ok, repeat_ok))
             updated = _add(
                 first if seen == 1 else later,
                 fallback=False,
@@ -227,8 +318,18 @@ def score_recording(recording: Mapping[str, object]) -> Report:
         fallback=fallback,
         first=first,
         later=later,
-        topic=_decision("topic_overlap", topic_fails, in_scope),
-        repeat=_decision("query_not_repeat", repeat_fails, in_scope),
+        topic=_decision(
+            "topic_overlap",
+            topic_fails,
+            in_scope,
+            sample_check(scored, passed=lambda step: step.topic_ok),
+        ),
+        repeat=_decision(
+            "query_not_repeat",
+            repeat_fails,
+            in_scope,
+            sample_check(scored, passed=lambda step: step.repeat_ok),
+        ),
     )
 
 
@@ -255,8 +356,21 @@ def _fmt_decision(decision: CheckDecision) -> str:
     if decision.miss_rate is None:
         return f"{decision.name}: no in-scope steps"
     pct = f"{decision.miss_rate:.0%}"
-    status = "DROP (miss rate in 10-60%; thresholds not tuned)" if decision.dropped else "keep"
+    status = CANDIDATE if decision.in_band else DROP
     return f"{decision.name}: fail {decision.fails}/{decision.n} ({pct}); {status}"
+
+
+def _fmt_row(row: SampleRow) -> str:
+    return f"{row.topic} | {row.prior} | {row.query} | {row.verdict} | {row.sampled_as}"
+
+
+def _fmt_sample(decision: CheckDecision) -> list[str]:
+    lines = [f"{decision.name} sample (seed {SAMPLE_SEED}):"]
+    if not decision.sample:
+        lines.append("  (none)")
+        return lines
+    lines.extend(f"  {_fmt_row(row)}" for row in decision.sample)
+    return lines
 
 
 def format_report(report: Report) -> str:
@@ -264,11 +378,41 @@ def format_report(report: Report) -> str:
         f"T343 input-aware checks (pinned {PINNED[:7]})",
         f"defaults: shared words >= {MIN_SHARED_WORDS}, similarity < {MAX_SIMILARITY}",
         f"fallback outputs starting with {FALLBACK_PREFIX!r}: {report.fallback} (out of scope)",
+        KEEP_RULE,
         *_fmt_tally("first reflection", report.first),
         *_fmt_tally("2nd and later", report.later),
         _fmt_decision(report.topic),
+        *_fmt_sample(report.topic),
         _fmt_decision(report.repeat),
+        *_fmt_sample(report.repeat),
     ]
+    return "\n".join(lines) + "\n"
+
+
+def _md_section(decision: CheckDecision) -> list[str]:
+    lines = [f"## {decision.name}", "", "### Counts", ""]
+    if decision.miss_rate is None:
+        lines.append(f"{decision.name}: no in-scope steps")
+    else:
+        pct = f"{decision.miss_rate:.0%}"
+        status = CANDIDATE if decision.in_band else DROP
+        lines.append(f"in-scope: {decision.n}; fails: {decision.fails} ({pct}); {status}")
+    lines.extend(
+        ["", "### 10 cases", "", "| topic | previous query | new query | verdict | sampled-as |"]
+    )
+    lines.append("| --- | --- | --- | --- | --- |")
+    for row in decision.sample:
+        lines.append(
+            f"| {row.topic} | {row.prior} | {row.query} | {row.verdict} | {row.sampled_as} |"
+        )
+    lines.extend(["", "### Ahmed", "", "agree/disagree:", ""])
+    return lines
+
+
+def format_md(report: Report) -> str:
+    lines = ["# T343 input-aware checks", "", f"keep rule: {KEEP_RULE}", ""]
+    lines.extend(_md_section(report.topic))
+    lines.extend(_md_section(report.repeat))
     return "\n".join(lines) + "\n"
 
 
@@ -280,17 +424,26 @@ def load_recording(path: Path) -> Mapping[str, object]:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = list(sys.argv[1:] if argv is None else argv)
-    if len(args) != 1:
-        print("usage: python -m lgcov.input_aware CASSETTE.json", file=sys.stderr)
+    parser = argparse.ArgumentParser(
+        prog="python -m lgcov.input_aware",
+        description="Score recorded reflect_on_summary steps with T343 input-aware checks.",
+    )
+    parser.add_argument("cassette", type=Path)
+    parser.add_argument("--write-md", type=Path, default=None)
+    try:
+        args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
+    except SystemExit:
         return 2
-    path = Path(args[0])
+    path: Path = args.cassette
+    write_md: Path | None = args.write_md
     try:
         report = score_recording(load_recording(path))
     except (OSError, json.JSONDecodeError, MissingFieldError) as exc:
         print(f"input-aware: {exc}", file=sys.stderr)
         return 1
     print(format_report(report), end="")
+    if write_md is not None:
+        write_md.write_text(format_md(report), encoding="utf-8")
     return 0
 
 
