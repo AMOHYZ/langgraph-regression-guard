@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Input-aware reflection checks (T343).** `python -m lgcov.input_aware CASSETTE.json`
+  scores recorded `reflect_on_summary` steps from local-deep-researcher at `24db21f`
+  using `input.research_topic`, `input.search_query`, and `output.search_query`.
+  Missing keys fail loudly. Fallback queries (`Tell me more about …`) are out of
+  scope. Thresholds stay 1 shared word and similarity 0.8. Gate step-input wiring
+  is T358, not this change.
 - **`lgcov cassette record-stale`.** Re-records the baseline in memory, lists per-run
   node field adds, removes and changes paired by occurrence, and writes only with
   `--write`. Dry-run prints cassette directory hashes. Timing, token and cost fields
