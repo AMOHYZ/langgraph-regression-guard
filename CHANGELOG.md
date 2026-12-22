@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Input-aware reflection checks (T343).** `python -m lgcov.input_aware CASSETTE.json`
+  scores recorded `reflect_on_summary` steps from local-deep-researcher at `24db21f`
+  using `input.research_topic`, `input.search_query`, and `output.search_query`.
+  Missing keys fail loudly. Fallback queries (`Tell me more about …`) are out of
+  scope. Thresholds stay 1 shared word and similarity 0.8. Gate step-input wiring
+  is T358, not this change.
 - **`lgcov import langsmith --traces` lists runs with POST `/api/v2/runs/query` (T357).**
   Moves the traces query from v1 POST `/runs/query` to v2. The body sends
   `project_ids`, `is_root`, `page_size`, uppercase `selects`, and an explicit
