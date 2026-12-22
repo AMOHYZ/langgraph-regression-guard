@@ -6,8 +6,12 @@
   scores recorded `reflect_on_summary` steps from local-deep-researcher at `24db21f`
   using `input.research_topic`, `input.search_query`, and `output.search_query`.
   Missing keys fail loudly. Fallback queries (`Tell me more about …`) are out of
-  scope. Thresholds stay 1 shared word and similarity 0.8. Gate step-input wiring
-  is T358, not this change.
+  scope. A check is a candidate only if its miss rate on in-scope steps is in
+  [0.10, 0.60] inclusive; outside that band it is DROP. Thresholds stay 1 shared
+  word and similarity 0.8 and are not tuned. A candidate is KEPT only after Ahmed
+  agrees on the 10 hand-read cases; the code cannot mark it kept. `--write-md PATH`
+  writes one section per check with a seeded (343) stratified sample of up to 5
+  fail and 5 pass in-scope steps. Gate step-input wiring is T358, not this change.
 - **`lgcov cassette record-stale`.** Re-records the baseline in memory, lists per-run
   node field adds, removes and changes paired by occurrence, and writes only with
   `--write`. Dry-run prints cassette directory hashes. Timing, token and cost fields
