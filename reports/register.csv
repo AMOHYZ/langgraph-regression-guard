@@ -9,7 +9,7 @@ agent-gate (gabeparra),oss,https://github.com/gabeparra/agent-gate,2026-11-27,20
 agent-recovery-eval (ltan0136),oss,https://github.com/ltan0136/agent-recovery-eval,2026-11-13,2026-11-13-report.md,active,paired regression gates,Reports linked only the user page; repo ltan0136/agent-recovery-eval
 agent-regression-gate (LiangChase),oss,https://github.com/LiangChase/agent-regression-gate,2026-11-13,research-2026-11-13.md,active,agent regression gate repo,"Search hit, 13 Nov research notes"
 agent-reliability-harness (satkynovilgiz),oss,https://github.com/satkynovilgiz/agent-reliability-harness,2026-11-27,2026-11-27-report.md,active,eval harness for one LangGraph research agent,
-agent-replay (joshuashley),oss,https://github.com/joshuashley/agent-replay,2026-10-31,lgcov-landscape-report.pdf,unknown,agent replay (listed as not found),GitHub returns Not Found (Oct 31 and 23 Dec); 404
+agent-replay (joshuashley),oss,https://github.com/joshuashley/agent-replay,2026-10-31,lgcov-landscape-report.pdf,dead,agent replay (listed as not found),"404 since 2026-10-31, last checked 2026-12-23"
 agent-replay (shashank11yadav),oss,https://github.com/shashank11yadav/agent-replay,2026-11-20,2026-11-20-report.md,active,"records, replays offline, blocks worse PRs",
 agent-replay (xeeshan16),oss,https://github.com/xeeshan16/agent-replay,2026-12-11,2026-12-11-report.md,active,"record, replay and regression-gate trajectories",
 agent-rr (aspldog),oss,https://github.com/aspldog/agent-rr,2026-12-04,2026-12-04-report.md,active,fork-replays failed sessions from checkpoints,
@@ -52,7 +52,7 @@ Bisect (automatedcatso),oss,https://github.com/automatedcatso/Bisect,2026-11-14,
 bisect-agent (gigaminkyu),oss,https://github.com/gigaminkyu/bisect-agent,2026-11-14,2026-11-14-round-d.md,active,sequential testing to bisect flaky regression,
 Black-Box Test Selection for AI Agents,paper,https://arxiv.org/abs/2611.34617,2026-11-27,lgcov-weekly-2026-11-27.md,active,test selection strategies for agents,
 BlameGraph,product,https://forum.langchain.com/t/show-and-tell-blamegraph-attributes-multi-agent-failures-to-the-step-or-handoff-that-caused-them-with-evidence/5392,2026-11-27,2026-11-27-report.md,active,names responsible step or handoff with evidence,"Missing from one list before merge; hosted, early access"
-Blop CLI,oss,https://x.com/laurlund_,2026-11-13,2026-11-13-rounds.md,unknown,links issues to exact spans that caused them,repo not found; url is builder profile
+Blop CLI,oss,https://x.com/laurlund_,2026-11-13,2026-11-13-rounds.md,unknown,links issues to exact spans that caused them,repo not found; url is builder profile; guessed repos tryblopai/blop and blopai/blop 404 on 2026-11-13 and 2026-12-23; last checked 2026-12-23
 "Bowyer 2025, Don't use the CLT in LLM Evals",paper,https://arxiv.org/abs/2503.01747,2026-10-31,lgcov-landscape-report.pdf,active,small-N eval statistics: Bayesian or Wilson,
 Braintrust,product,https://www.braintrust.dev,2026-10-28,langgraph-regressions-report.pdf,active,eval experiments with PR-comment eval-action,braintrustdata/eval-action merged here
 CASPER,paper,https://arxiv.org/abs/2608.00378,2026-10-31,lgcov-landscape-report.pdf,active,change-aware slice prioritisation for regression tests,
@@ -79,7 +79,7 @@ eval-gate (ringo476),oss,https://github.com/ringo476/eval-gate,2026-11-13,resear
 eval-harness-ci (ritwikareddykancharla),oss,https://github.com/ritwikareddykancharla/eval-harness-ci,2026-12-11,research-2026-12-11.md,active,judge calibration and CI gate repo,"One of a dozen 0-star repos, 11 Dec notes"
 evalcraft,oss,https://github.com/beyhangl/evalcraft,2026-10-31,lgcov-landscape-report.pdf,active,cassette-based pytest for agents,
 EvalDiff,product,https://evaldiff.miaodui.workers.dev/try,2026-12-18,lgcov-weekly-2026-12-18.md,active,local eval JSONL diff and CI gate,Show HN 17 Dec
-Evalgate (AgentPostmortem),oss,https://github.com/AgentPostmortem/Evalgate,2026-10-28,langgraph-regressions-report.pdf,unknown,"re-runs declarative suite on PRs, delta comment",Linked from Oct 28 regressions report; 404
+Evalgate (AgentPostmortem),oss,https://github.com/AgentPostmortem/Evalgate,2026-10-28,langgraph-regressions-report.pdf,unknown,"re-runs declarative suite on PRs, delta comment","Linked from Oct 28 regressions report; github.com/AgentPostmortem/Evalgate returns 404, first 404 check 2026-12-23 (only one dated 404); last checked 2026-12-23. Distinct from mozenjii-evalgate (different owner; created 2026-07-27 vs 2026-11-06)"
 EvalGate (AOTP),oss,https://github.com/AOTP-Ventures/evalgate,2026-11-06,2026-11-06-report.md,active,GitHub Action runs evals as PR checks,Name collision cluster
 evalgate (Arcan17),oss,https://github.com/Arcan17/evalgate,2026-11-27,2026-11-27-report.md,active,deterministic agent checks that fail CI,
 evalgate (Coder-in-a-shell),oss,https://github.com/Coder-in-a-shell/evalgate,2026-11-13,lgcov-weekly-2026-11-13.md,active,EvalGate namesake repo,Name-space clutter
@@ -107,7 +107,7 @@ FALAT,paper,https://arxiv.org/abs/2606.00765,2026-10-31,lgcov-landscape-report.p
 fde10x / PIAS,product,https://fde10x.com/t/ai-agent-eval-harness-regression-suite,2026-11-14,2026-11-14-round-c.md,active,consultancy eval harness regression suite,Blog only
 formyl eval-action (FormylAI),oss,https://github.com/FormylAI/eval-action,2026-12-04,2026-12-04-report.md,active,per-PR eval vs main; limits from base commit,"Hosted, invite-only"
 From Judge Scores to Assurance Evidence,paper,https://arxiv.org/abs/2612.25066,2026-12-18,lgcov-weekly-2026-12-18.md,active,corrects judge pass rates for judge error,
-Galileo,product,https://github.com/rungalileo/galileo-python,2026-10-28,langgraph-regressions-report.pdf,acquired,hosted evals and observability; Luna-2 judges,galileo.ai redirects to Splunk Agent Observability; Cisco acquisition completed 22 May 2026 (search result)
+Galileo,product,https://github.com/rungalileo/galileo-python,2026-10-28,langgraph-regressions-report.pdf,acquired,hosted evals and observability; Luna-2 judges,galileo.ai redirects to Splunk Agent Observability; Cisco acquisition completed 22 May 2026 (search result); last checked 2026-12-23
 Gating LLM Judges in Root-Cause Attribution,paper,https://arxiv.org/abs/2612.08485,2026-12-11,lgcov-weekly-2026-12-11.md,active,gates LLM judges in root-cause attribution,
 gauntlet (amitoshita),oss,https://github.com/amitoshita/gauntlet,2026-12-04,2026-12-04-report.md,active,statistically sound regression testing for agents,
 genai-eval-pipeline (PramodMantyaRaju),oss,https://github.com/PramodMantyaRaju/genai-eval-pipeline,2026-12-18,research-2026-12-18.md,active,kappa plus CI gate pipeline,
@@ -121,7 +121,7 @@ Hierarchical failure attribution,paper,https://arxiv.org/abs/2602.23701,2026-11-
 Hierarchical Statistical Framework for Agent Reliability,paper,https://arxiv.org/abs/2611.19614,2026-11-20,lgcov-weekly-2026-11-20.md,active,pass@k / pass^k uncertainty statistics,
 holdline,oss,https://github.com/Aashan47/holdline,2026-11-13,2026-11-13-rounds.md,active,regression gate with label calibration,Named in 13 Nov research rounds
 Holdout (bhaskarjha-dev),oss,https://github.com/bhaskarjha-dev/Holdout,2026-12-04,2026-12-04-report.md,active,calibrated judges and paired statistical CI gate,
-Humanloop,product,https://humanloop.com,2026-11-06,2026-11-06-report.md,acquired,hosted prompt and eval platform,humanloop.com reads 'Humanloop joins Anthropic' (23 Dec)
+Humanloop,product,https://humanloop.com,2026-11-06,2026-11-06-report.md,acquired,hosted prompt and eval platform,humanloop.com reads 'Humanloop joins Anthropic' (read 2026-12-23)
 In-Context Label Bias in an LLM-as-Judge,paper,https://arxiv.org/abs/2611.26881,2026-11-27,lgcov-weekly-2026-11-27.md,active,few-shot label bias in judges,
 Input Assurance for LLM Agent Evaluation,paper,https://arxiv.org/abs/2611.02676,2026-11-06,lgcov-weekly-2026-11-06.html,active,input contracts for trajectory judges,
 Inspect AI,oss,https://github.com/UKGovernmentBEIS/inspect_ai,2026-10-28,langgraph-regressions-report.pdf,active,eval framework with stderr scorers,
@@ -137,7 +137,7 @@ Langfuse,oss,https://github.com/langfuse/langfuse,2026-10-28,langgraph-regressio
 LangGraph core,oss,https://github.com/langchain-ai/langgraph,2026-10-28,langgraph-regressions-report.pdf,active,the graph framework lgcov tests,"Upstream framework, indirect"
 langgraph-cassette,oss,https://github.com/arijit1/langgraph-cassette,2026-11-06,2026-11-06-report.md,active,offline record and replay for LangGraph LLMs,
 langgraph-lint,oss,https://github.com/mathewOracle/langgraph-lint,2026-10-31,lgcov-landscape-report.pdf,active,"static checks for unreachable nodes, bad routers",
-LangGraphics,oss,,2026-11-13,2026-11-13-rounds.md,unknown,visualizer of nodes visited and failures,[search] only; no URL given in reports; url not checked
+LangGraphics,oss,,2026-11-13,2026-11-13-rounds.md,unknown,visualizer of nodes visited and failures,[search] only; no URL given in reports; url not checked 2026-12-23
 LangSmith,product,https://docs.smith.langchain.com/,2026-10-28,langgraph-regressions-report.pdf,active,"tracing, offline evals, pytest cache, Engine","Includes Engine, investigate, replay features"
 LangWatch,product,https://langwatch.ai,2026-10-31,lgcov-landscape-report.pdf,active,scenario simulations in CI; regression simulations,Includes LangWatch Scenario (langwatch/scenario)
 LDV-RSI,paper,https://arxiv.org/abs/2611.40944,2026-12-04,lgcov-weekly-2026-12-04.md,active,paired sign-flip acceptance gate,
@@ -152,12 +152,12 @@ Merkletape (sushovan-gh),oss,https://github.com/sushovan-gh/merkletape,2026-12-1
 "Miller 2024, Adding Error Bars to Evals",paper,https://arxiv.org/abs/2411.00640,2026-10-31,lgcov-landscape-report.pdf,active,"paired and clustered standard errors, power",Foundational statistics prior art
 ModCue,paper,https://arxiv.org/abs/2612.26013,2026-12-18,lgcov-weekly-2026-12-18.md,active,model-based failure attribution for multi-agent systems,
 Modelpin,oss,https://github.com/samarthputhraya/modelpin,2026-11-27,2026-11-27-report.md,active,replays real requests on a new model,Missing from one list before merge; checks model swaps
-MoreAgentReplay,oss,https://github.com/morebyfaiz/MoreAgentReplay,2026-11-27,2026-11-27-report.md,unknown,names tool call that broke a regression check,"github.com URL 404 on 28 Nov, 4 Dec, 11 Dec and 23 Dec; 404"
+MoreAgentReplay,oss,https://github.com/morebyfaiz/MoreAgentReplay,2026-11-27,2026-11-27-report.md,dead,names tool call that broke a regression check,"404 since 2026-11-28, last checked 2026-12-23"
 mozenjii-evalgate,oss,https://github.com/mozenjii/evalgate,2026-11-06,2026-11-06-report.md,active,PR check running base vs head per slice,Missing from one list before merge
 OpenAI Evals,oss,https://github.com/openai/evals,2026-11-06,2026-11-06-report.md,active,LLM eval framework,
 openevals,oss,https://github.com/langchain-ai/openevals,2026-10-28,langgraph-regressions-report.pdf,active,LangChain prebuilt evaluators incl. graph judges,
 Opik (Comet),oss,https://github.com/comet-ml/opik,2026-10-28,langgraph-regressions-report.pdf,active,test suites and pytest CI checks,
-Patronus,product,https://www.patronus.ai,2026-10-28,langgraph-regressions-report.pdf,dead,"LLM evaluation platform, now retired",Percival docs: eval platform retired (read 13 Nov)
+Patronus,product,https://www.patronus.ai,2026-10-28,langgraph-regressions-report.pdf,dead,"LLM evaluation platform, now retired",Percival docs: 'The LLM evaluation platform documented on this site is retired and no longer offered. Percival is retired.' https://docs.patronus.ai/docs/percival/percival (read 2026-12-23)
 Pazau,product,https://pazau.com/blog/evaluating-agents-with-simulation,2026-11-14,2026-11-14-round-c.md,active,replays historical conversations against new version,
 Plumloom Autoeval,oss,https://github.com/AlchemyInCode/plumloom-autoeval-oss,2026-11-13,2026-11-13-report.md,active,versioned agent evaluations that block regressions,
 prompt-eval-power (LollaVaishnavi),oss,https://github.com/LollaVaishnavi/prompt-eval-power,2026-11-20,lgcov-weekly-2026-11-20.md,active,"McNemar, Clopper-Pearson and MDE for gates",
@@ -199,7 +199,7 @@ TraceRoot (like11ey),oss,https://github.com/like11ey/TraceRoot,2026-12-18,lgcov-
 TraceSpider (Renzhia),oss,https://github.com/Renzhia/TraceSpider,2026-12-18,2026-12-18-report.md,active,trajectory analysis and failure attribution workbench,
 TRAIL (Patronus),paper,https://arxiv.org/abs/2505.08638,2026-11-13,2026-11-13-report.md,active,trace reasoning and issue localisation benchmark,Localisation research
 trajcheck,oss,https://github.com/krtk06/trajcheck,2026-11-20,2026-11-20-report.md,active,agent regression tests separating regression from noise,
-Trajectly,oss,https://github.com/trajectly/trajectly,2026-11-14,2026-11-14-round-c.md,stale,replays committed fixtures deterministically in CI,Repo archived on GitHub (checked 23 Dec)
+Trajectly,oss,https://github.com/trajectly/trajectly,2026-11-14,2026-11-14-round-c.md,stale,replays committed fixtures deterministically in CI,Repo archived on GitHub (checked 2026-12-23)
 trajectory-causal-attribution,oss,https://github.com/krishddd/Trajectory_Causal_Attribution,2026-11-13,2026-11-13-report.md,active,counterfactual step-ablation replay finds causing step,
 Transport-Safe Evaluation of LLM Agents,paper,https://arxiv.org/abs/2611.30742,2026-11-27,lgcov-weekly-2026-11-27.md,active,trajectory-dependent judge error correction,
 Tribunl,product,https://thetribunl.com/,2026-12-18,research-2026-12-18.md,active,independent evals and verdicts for AI work,Show HN 18 Dec
@@ -213,4 +213,4 @@ VeriGate (SVISHNUVARDHAN3610),oss,https://github.com/SVISHNUVARDHAN3610/VeriGate
 vouch (sirius-arun),oss,https://github.com/sirius-arun/vouch,2026-11-20,lgcov-weekly-2026-11-20.md,active,pass^k evals with evidence-quoting judges,
 W&B Weave,oss,https://github.com/wandb/weave,2026-11-06,2026-11-06-report.md,active,tracing and evaluation toolkit,
 Who&When,paper,https://arxiv.org/abs/2505.00212,2026-10-31,lgcov-landscape-report.pdf,active,failure attribution: which agent and step,Localisation research
-work-ledger,oss,https://forum.langchain.com/t/how-do-you-regression-test-langgraph-apps-after-prompt-model-changes/3150,2026-10-28,langgraph-regressions-report.pdf,unknown,records and diffs LangGraph runs,Forum post; repo github.com/metawake/work-ledger returns 404
+work-ledger,oss,https://forum.langchain.com/t/how-do-you-regression-test-langgraph-apps-after-prompt-model-changes/3150,2026-10-28,langgraph-regressions-report.pdf,dead,records and diffs LangGraph runs,"Forum post still live; repo github.com/metawake/work-ledger: 404 since 2026-10-28, last checked 2026-12-23"
