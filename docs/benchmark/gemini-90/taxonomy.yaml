@@ -1,0 +1,14 @@
+# One code check so `lgcov path-cost` can judge the #90 runs offline (T307).
+version: 1
+system: gemini-fullstack-langgraph-quickstart
+failure_modes:
+  - id: wrong_answer
+    description: The final answer to "What is the capital of France?" doesn't name Paris.
+kpis:
+  - name: answer_names_paris
+    failure_mode: wrong_answer
+    node: finalize_answer
+    judge: code
+    description: The final answer names Paris.
+    rubric: Does the final answer contain "Paris"?
+    check: {type: output_contains, text: Paris}
