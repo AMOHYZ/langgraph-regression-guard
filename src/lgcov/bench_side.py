@@ -9,6 +9,7 @@ each side here, with that side's folders first on its path, and a run crosses ov
     replay <target> <runs.json> <drifted> <fresh>  replay them, and save the nodes that drifted in
            [<probes>] [--live]                     each, the fresh runs, and T162's probe of each
                                                    changed node that drifted; --live runs every node
+           [--ignore-path=<pointer> ...]           masked there, as lgcov.yaml's ignore_paths
     repeat <target> <runs.json> <nodes> <out> <k>  T211: run each named node live, k times on each
                                                    input it was recorded with, and save the samples
 
@@ -56,10 +57,12 @@ def _save(path: Path, runs: list[Cassette]) -> None:
     partial.replace(path)
 
 
-def _probes(graph: object, recorded: list[Cassette], drifted: list[list[str]]) -> object:
+def _probes(
+    graph: object, recorded: list[Cassette], drifted: list[list[str]], ignore: list[str]
+) -> object:
     # T162: each node whose code changed and that drifted, run on base's input, offline.
     changed = changed_nodes(graph, recorded)
-    probes = probe_nodes(graph, recorded, changed & {n for d in drifted for n in d})
+    probes = probe_nodes(graph, recorded, changed & {n for d in drifted for n in d}, ignore)
     return {n: [p.drifted, p.reason] for n, p in probes.items()}
 
 
@@ -70,7 +73,8 @@ def side_main(argv: list[str]) -> int:
     miss_trace = next(
         (a.removeprefix("--miss-trace=") for a in args if a.startswith("--miss-trace=")), None
     )
-    paths = [a for a in args if not a.startswith(("--nodes=", "--miss-trace="))]
+    ignore = [a.removeprefix("--ignore-path=") for a in args if a.startswith("--ignore-path=")]
+    paths = [a for a in args if not a.startswith(("--nodes=", "--miss-trace=", "--ignore-path="))]
     live = paths[-1:] == ["--live"]  # T173: run every node, serve none
     maybe_install_from_env()
     try:
@@ -101,7 +105,7 @@ def side_main(argv: list[str]) -> int:
             try:
                 for run in recorded:
                     start_case()
-                    done.append(replay_run(graph, run, (), serve=not live, baseline=recorded))
+                    done.append(replay_run(graph, run, ignore, serve=not live, baseline=recorded))
                     fresh.append(Cassette(run.inputs, list(done[-1].steps)))
                     _save(Path(paths[2]), fresh)
             finally:
@@ -113,7 +117,9 @@ def side_main(argv: list[str]) -> int:
                 Path(miss_trace).write_text(json.dumps(observed), encoding="utf-8")
             if len([p for p in paths if p != "--live"]) > 3:  # T162: the probes' file
                 start_case()
-                Path(paths[3]).write_text(json.dumps(_probes(graph, recorded, drifted)), "utf-8")
+                Path(paths[3]).write_text(
+                    json.dumps(_probes(graph, recorded, drifted, ignore)), "utf-8"
+                )
         elif mode == "repeat":
             recorded = runs_from_json(Path(paths[0]).read_text(encoding="utf-8"))
             nodes = json.loads(Path(paths[1]).read_text(encoding="utf-8"))

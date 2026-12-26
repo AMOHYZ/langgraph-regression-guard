@@ -1807,6 +1807,33 @@ def test_cli_judge_from_runs_judges_the_saved_pair_without_a_graph(
     assert "| report_claims_supported (advisory) | 1 | 100% | 0% |" in out
 
 
+def test_cli_judge_from_runs_masks_lgcov_yaml_s_ignore_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The saved pair is compared with what lgcov.yaml masks, as `lgcov ci` compares a replay.
+    from collections.abc import Sequence
+
+    from lgcov.cassette import Call, Halt, Replay, compared_run
+
+    seen: list[tuple[str, ...]] = []
+
+    def spy(
+        run: Cassette,
+        fresh: Sequence[Step],
+        calls: Sequence[Call],
+        halt: Halt | None,
+        ignore_paths: Sequence[str] = (),
+    ) -> Replay:
+        seen.append(tuple(ignore_paths))
+        return compared_run(run, fresh, calls, halt, ignore_paths)
+
+    monkeypatch.setattr("lgcov.cli.compared_run", spy)
+    config = tmp_path / "lgcov.yaml"
+    config.write_text("ignore_paths: [/n, /meta/id]\n", encoding="utf-8")
+    assert main([*_saved_args(tmp_path), "--config", str(config)]) == 0
+    assert seen and set(seen) == {("/n", "/meta/id")}
+
+
 def test_cli_judge_from_runs_refuses_live_and_a_folder_without_the_pair(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

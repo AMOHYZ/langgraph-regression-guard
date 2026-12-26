@@ -234,9 +234,9 @@ on base, replays head, and scores lgcov's labels against hand-written ones, prec
 recall / F1, micro and macro ([docs/benchmark.md](docs/benchmark.md)). Each side runs in its
 own process with its own imports, and a bench file can add `pythonpath: [src]` for a src
 layout. `--keep-runs DIR` saves each side's runs as they finish, so a crash can't lose a paid
-recording. `--from-runs DIR` scores those saved runs and runs nothing; there a bench file's
-`ignore_paths:` masks fields as lgcov.yaml's does for `lgcov ci` (a live bench doesn't read it
-yet). `--live` runs every head node instead of serving the unchanged ones, so a row
+recording. `--from-runs DIR` scores those saved runs and runs nothing. A bench file's
+`ignore_paths:` masks fields in both, as lgcov.yaml's does for `lgcov ci`: in head's replay,
+its probes and `--noise-repeats`, and in the saved runs. `--live` runs every head node instead of serving the unchanged ones, so a row
 with base as head measures a live model's own variation. `--noise-repeats K` runs a changed
 model node K more times on each side and names it root only above base's own spread; below
 it the node reads `no drift detected above noise (K=n)`, which doesn't clear it. `--live-probe`
@@ -583,7 +583,7 @@ lgcov judge --taxonomy examples/demo_agent/taxonomy.yaml --samples 3
 
 - `--from-runs DIR` judges the `base.json` and `head.json` that `lgcov bench --keep-runs`
   saved in DIR. Nothing is replayed and no graph is loaded, so the agent makes no call; a
-  model judge still makes its own.
+  model judge still makes its own. The pair is compared with lgcov.yaml's `ignore_paths`.
 - A `code` judge can assert the order of a run's steps. The names must appear in this order;
   other nodes or tools may come between:
 

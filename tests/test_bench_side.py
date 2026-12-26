@@ -1019,3 +1019,112 @@ def test_without_noise_repeats_nothing_is_repeated(
     out = ["--out", str(tmp_path / "b.md"), "--json", str(tmp_path / "r.json")]
     assert main(["bench", str(tmp_path), "--live", *out]) == 0
     assert (tmp_path / "calls").read_text(encoding="utf-8") == "2"  # one record, one replay
+
+
+# A benchmark's `ignore_paths` mask a live bench as lgcov.yaml's mask `lgcov ci`: replay, the
+# probes of changed nodes, and the noise repeats. Here `/n` stands for a Gemini 3 signature.
+SIGNED = """\
+from typing import TypedDict
+
+from langgraph.graph import END, START, StateGraph
+
+
+class S(TypedDict, total=False):
+    q: str
+    a: str
+    b: str
+    n: str
+
+
+def a(state: S) -> S:
+    return {"a": state["q"] + "SUFFIX"}
+
+
+def b(state: S) -> S:
+    return {"b": state["a"], "n": "NONCE"}
+
+
+g = StateGraph(S)
+g.add_node("a", a)
+g.add_node("b", b)
+g.add_edge(START, "a")
+g.add_edge("a", "b")
+g.add_edge("b", END)
+graph = g.compile()
+"""
+
+
+@pytest.mark.parametrize(
+    ("flags", "quiet", "b_probed"), [([], [["b"]], True), (["--ignore-path=/n"], [[]], False)]
+)
+def test_head_s_replay_and_probes_mask_the_ignore_paths_they_are_given(
+    tmp_path: Path, flags: list[str], quiet: list[list[str]], b_probed: bool
+) -> None:
+    from lgcov.bench_side import side_main
+
+    def graph(name: str, suffix: str, nonce: str) -> str:
+        path = tmp_path / f"{name}.py"
+        path.write_text(SIGNED.replace("SUFFIX", suffix).replace("NONCE", nonce), "utf-8")
+        return f"{path}:graph"
+
+    runs, drifted, probes = (tmp_path / f for f in ("base.json", "drifted.json", "probes.json"))
+    (tmp_path / "cases.json").write_text('[{"q": "hi"}]', encoding="utf-8")
+    assert (
+        side_main(["record", graph("base", "", "s1"), str(tmp_path / "cases.json"), str(runs)]) == 0
+    )
+    # Only b's signature differs: b drifts unless it's masked.
+    replay = [str(runs), str(drifted), str(tmp_path / "head.json")]
+    assert side_main(["replay", graph("quiet", "", "s2"), *replay, *flags]) == 0
+    assert json.loads(drifted.read_text(encoding="utf-8")) == quiet
+    # a's edit drifts b's `/b` too, but on base's input b differs only in its signature.
+    assert side_main(["replay", graph("loud", "!", "s2"), *replay, str(probes), *flags]) == 0
+    assert [sorted(d) for d in json.loads(drifted.read_text(encoding="utf-8"))] == [["a", "b"]]
+    found = json.loads(probes.read_text(encoding="utf-8"))
+    assert (found["a"][0], found["b"][0]) == (True, b_probed)
+
+
+def test_bench_passes_the_benchmark_s_ignore_paths_to_head_s_replay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dataclasses import replace
+
+    import yaml
+
+    from lgcov.attribution import parse_benchmark
+    from lgcov.cli import _bench_one
+
+    steps: list[tuple[str, ...]] = []
+
+    def side(_b: Benchmark, name: str, _root: Path, *args: str) -> None:
+        steps.append((name, *args))
+
+    monkeypatch.setattr("lgcov.cli._run_side", side)
+    raw: object = yaml.safe_load((LINEAR.parent / "linear.yaml").read_text(encoding="utf-8"))
+    row = parse_benchmark("linear", raw, LINEAR.parent)
+    _bench_one(replace(row, ignore_paths=("/n", "/meta/id")))
+    [replayed] = [s for s in steps if s[1] == "replay"]
+    assert [a for a in replayed if a.startswith("--ignore-path=")] == [
+        "--ignore-path=/n",
+        "--ignore-path=/meta/id",
+    ]
+
+
+@pytest.mark.parametrize(("ignore", "drifted"), [((), True), (("/n",), False)])
+def test_noise_repeats_mask_the_benchmark_s_ignore_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ignore: tuple[str, ...], drifted: bool
+) -> None:
+    from dataclasses import asdict, replace
+
+    from lgcov.cassette import ProbeStep
+    from lgcov.cli import _repeats
+
+    def side(_b: Benchmark, name: str, _root: Path, mode: str, *args: str) -> None:
+        sample = ProbeStep(0, 0, "b", {"b": "x", "n": "s1" if name == "base" else "s2"})
+        Path(args[3]).write_text(json.dumps([asdict(sample)]), encoding="utf-8")
+
+    monkeypatch.setattr("lgcov.cli._run_side", side)
+    runs = [Cassette({}, [Step("b", {"b": "x", "n": "s1"}, {}, "c1")])]
+    row = replace(_row(tmp_path), ignore_paths=ignore)
+    sides = {"base": (tmp_path, "g.py:g"), "head": (tmp_path, "g.py:g")}
+    found = _repeats(row, tmp_path, sides, tmp_path / "base.json", {"b"}, 1, runs)
+    assert found["b"].drifted is drifted
