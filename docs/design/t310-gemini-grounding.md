@@ -1,7 +1,10 @@
 # Gemini Search grounding on the bench (design, T310)
 
-**Status: stamped design note — nothing built yet.** gemini-fullstack-90 and
-gemini-fullstack-35 are labelled, run not recorded ([benchmark.md](../benchmark.md)).
+**Status: stamped design note — nothing built yet.** gemini-fullstack-35 is labelled, run not
+recorded. gemini-fullstack-90 was scored once by T307 (26 Dec 2026), with Ahmed's OK, from three
+live runs (base twice, head once; run files not committed), without building either option;
+grounding not checked, so its score includes ungrounded live drift, the case §6 decision 1 meant
+to keep out ([benchmark.md](../benchmark.md)).
 This page says why the existing search and page pins can't hold those rows still,
 gives two options, and records Ahmed's answers (2026-12-12).
 
