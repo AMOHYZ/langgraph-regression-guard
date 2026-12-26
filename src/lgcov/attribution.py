@@ -78,7 +78,7 @@ class Benchmark:
     status: str = ""  # one of STATUSES, or "" once the labels are confirmed and it can run
     changed_nodes: tuple[Changed, ...] = ()
     evidence: tuple[Evidence, ...] = ()
-    ignore_paths: tuple[str, ...] = ()  # JSON pointers `--from-runs` masks, as lgcov.yaml's
+    ignore_paths: tuple[str, ...] = ()  # JSON pointers bench masks, as lgcov.yaml's
 
 
 def _names(value: object, where: str) -> frozenset[str]:

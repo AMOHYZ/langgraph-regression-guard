@@ -2908,14 +2908,16 @@ def _l2_gate(
     )
 
 
-def _saved_pair(folder: Path) -> tuple[list[Cassette], list[tuple[list[Drift], list[Step]]]]:
+def _saved_pair(
+    folder: Path, ignore_paths: Sequence[str]
+) -> tuple[list[Cassette], list[tuple[list[Drift], list[Step]]]]:
     """T195: the base runs `lgcov bench --keep-runs` saved in <folder>, and head's as their
     replays, compared as `lgcov bench --from-runs` compares them."""
     runs, fresh = (_load_runs(str(folder / name)) for name in _KEPT)
     if len(runs) != len(fresh):
         raise ValueError(f"{len(runs)} runs on base, {len(fresh)} on head")
     return runs, [
-        (list(compared_run(r, f.steps, (), None).drifts), list(f.steps))
+        (list(compared_run(r, f.steps, (), None, ignore_paths).drifts), list(f.steps))
         for r, f in zip(runs, fresh, strict=True)
     ]
 
@@ -2990,7 +2992,7 @@ def _judge_cmd(argv: list[str]) -> int:
         return EXIT_ERROR
     if args.from_runs:
         try:
-            runs, replays = _saved_pair(Path(args.from_runs))
+            runs, replays = _saved_pair(Path(args.from_runs), cfg.ignore_paths)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             return _harness_error("lgcov judge", "cannot read saved runs", exc)
     else:
@@ -4779,7 +4781,7 @@ def _repeats(
         )
         raw = json.loads(out.read_text(encoding="utf-8"), object_hook=decode)
         samples.append([ProbeStep(**p) for p in raw])
-    return judge_repeats(runs, samples[0], samples[1])
+    return judge_repeats(runs, samples[0], samples[1], b.ignore_paths)
 
 
 def _bench_one(
@@ -4846,7 +4848,11 @@ def _bench_one(
                 replaying = [head_target, str(saved), str(drifted), str(fresh)]
                 served_trace = Path(tmp) / "served-trace.json"
                 replaying.append(f"--miss-trace={served_trace}" if miss_rate else str(probed))
-                replaying += [f"--nodes={head_names}", *(["--live"] if live else [])]
+                replaying += [
+                    f"--nodes={head_names}",
+                    *(f"--ignore-path={p}" for p in b.ignore_paths),
+                ]
+                replaying += ["--live"] if live else []
                 _run_side(b, "head", head_root, "replay", *replaying)
                 _put_back(base_files)  # base's repeats read them next
                 graphs = (_names(base_files[base_names], base_names.name), _side_nodes(head_names))

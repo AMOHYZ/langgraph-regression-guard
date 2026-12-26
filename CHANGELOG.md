@@ -5,7 +5,11 @@
 - **`lgcov bench --from-runs` reads a bench file's `ignore_paths`.** The saved-runs scorer
   compared every field, whatever lgcov.yaml masked for `lgcov ci`. A benchmark's yaml can
   now list JSON pointers (`ignore_paths: [/messages/*/content/*/extras/signature]`) that
-  `--from-runs` masks. A live `lgcov bench` still masks nothing.
+  `--from-runs` masks.
+- **A live `lgcov bench` and `lgcov judge --from-runs` mask `ignore_paths` too.** A live bench
+  masks the bench file's paths in head's replay, the probes of changed nodes and
+  `--noise-repeats`. `lgcov judge --from-runs` compares the saved pair with lgcov.yaml's paths,
+  as `lgcov judge` compares a replay.
 - **Input-aware reflection checks (T343).** `python -m lgcov.input_aware CASSETTE.json`
   scores recorded `reflect_on_summary` steps from local-deep-researcher at `24db21f`
   using `input.research_topic`, `input.search_query`, and `output.search_query`.
