@@ -4998,7 +4998,8 @@ def _bench_saved(b: Benchmark, folder: Path) -> Result:
     if len(runs) != len(fresh):
         return _error_row(b, f"infra: {len(runs)} runs on base, {len(fresh)} on head", 0.0)
     drifts = [
-        list(compared_run(r, f.steps, (), None).drifts) for r, f in zip(runs, fresh, strict=True)
+        list(compared_run(r, f.steps, (), None, b.ignore_paths).drifts)
+        for r, f in zip(runs, fresh, strict=True)
     ]
     graphs = (base_nodes, head_nodes)
     row = _labelled(b, (runs, fresh), drifts, {}, perf_counter() - start, graphs=graphs)

@@ -3872,6 +3872,30 @@ def test_bench_names_a_changed_router_s_source_node_root(tmp_path: Path) -> None
     assert (row.found_root, row.found_propagated) == (("classify",), ("respond",))
 
 
+def test_bench_from_runs_hides_a_drift_the_benchmark_s_ignore_paths_mask(
+    tmp_path: Path,
+) -> None:
+    # A benchmark's `ignore_paths` mask saved runs as lgcov.yaml's mask `lgcov ci`: here a
+    # Gemini 3 thought signature, which differs on every call, is respond's only difference.
+    from lgcov.attribution import parse_benchmark
+    from lgcov.cassette import Cassette, Step, runs_to_json
+    from lgcov.cli import _bench_saved
+
+    raw = {"graph": "g.py:graph", "base_patch": "b.py", "head_patch": "h.py", "cases": [{}]}
+    expected: dict[str, list[str]] = {"root": [], "propagated": []}
+    mask = ["/messages/*/content/*/extras/signature"]
+    (tmp_path / "signed").mkdir()
+    for name, signature in (("base.json", "s1"), ("head.json", "s2")):
+        out = {"messages": [{"content": [{"text": "hi", "extras": {"signature": signature}}]}]}
+        steps = [Step("respond", out, {}, "c1")]
+        (tmp_path / "signed" / name).write_text(runs_to_json([Cassette({}, steps)]), "utf-8")
+    unmasked = parse_benchmark("signed", {**raw, "expected": expected}, tmp_path)
+    assert _bench_saved(unmasked, tmp_path).first_drift == ("respond",)
+    bench = parse_benchmark("signed", {**raw, "expected": expected, "ignore_paths": mask}, tmp_path)
+    row = _bench_saved(bench, tmp_path)
+    assert (row.error, row.first_drift, row.inconclusive) == ("", (), ())
+
+
 def _real_suite() -> list[Case]:
     return [case for agent in AGENTS for case in every_case(agent)]
 

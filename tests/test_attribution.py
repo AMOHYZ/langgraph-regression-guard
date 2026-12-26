@@ -255,6 +255,18 @@ def test_pythonpath_defaults_to_nothing_and_is_read_when_given() -> None:
     assert parse_benchmark("x", dict(_ROW), Path(".")).pythonpath == ()
 
 
+def test_ignore_paths_default_to_nothing_and_are_read_when_given() -> None:
+    raw = {**_ROW, "ignore_paths": ["/meta/nonce"]}
+    assert parse_benchmark("x", raw, Path(".")).ignore_paths == ("/meta/nonce",)
+    assert parse_benchmark("x", dict(_ROW), Path(".")).ignore_paths == ()
+
+
+@pytest.mark.parametrize("bad", ["/meta", [1], ["meta/nonce"]], ids=str)
+def test_ignore_paths_must_be_json_pointers(bad: object) -> None:
+    with pytest.raises(ValueError, match="ignore_paths"):
+        parse_benchmark("x", {**_ROW, "ignore_paths": bad}, Path("."))
+
+
 @pytest.mark.parametrize(
     "bad", ["src", [1], ["/abs/src"], ["../other"], ["src/../../other"]], ids=str
 )

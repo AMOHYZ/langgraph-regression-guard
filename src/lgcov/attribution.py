@@ -78,6 +78,7 @@ class Benchmark:
     status: str = ""  # one of STATUSES, or "" once the labels are confirmed and it can run
     changed_nodes: tuple[Changed, ...] = ()
     evidence: tuple[Evidence, ...] = ()
+    ignore_paths: tuple[str, ...] = ()  # JSON pointers `--from-runs` masks, as lgcov.yaml's
 
 
 def _names(value: object, where: str) -> frozenset[str]:
@@ -149,6 +150,14 @@ def _pythonpath(value: object) -> tuple[str, ...]:
     return tuple(value)
 
 
+def _ignore_paths(value: object) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    if not isinstance(value, list) or not all(isinstance(v, str) and v[:1] == "/" for v in value):
+        raise ValueError("'ignore_paths' must be a list of JSON pointers starting with '/'")
+    return tuple(value)
+
+
 def parse_benchmark(name: str, raw: object, folder: Path) -> Benchmark:
     """One benchmark file, validated (pure)."""
     if not isinstance(raw, dict):
@@ -192,6 +201,7 @@ def parse_benchmark(name: str, raw: object, folder: Path) -> Benchmark:
         status=status,
         changed_nodes=_changed(raw.get("changed_nodes")),
         evidence=_evidence(raw.get("evidence"), root, propagated),
+        ignore_paths=_ignore_paths(raw.get("ignore_paths")),
     )
 
 
